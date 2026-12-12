@@ -1,0 +1,8 @@
+ALTER TABLE "Expense" ADD COLUMN "voidedAt" TIMESTAMP(3);
+CREATE TABLE "BusinessSetting" (
+  "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
+  "name" TEXT NOT NULL,
+  "shippingFee" INTEGER NOT NULL CHECK ("shippingFee" BETWEEN 0 AND 10000000),
+  "taxBps" INTEGER NOT NULL CHECK ("taxBps" BETWEEN 0 AND 10000),
+  "updatedAt" TIMESTAMP(3) NOT NULL
+);

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Environment files / secrets
+.env
+backend/.env
+frontend/.env
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+backend/dist/
+test-results/
+playwright-report/
+npm-debug.log*
+yarn-error.log*
+
+# Build / cache
+.cache/
+*.log
+
+# Editors / OS
+.vscode/
+.idea/
+*.suo
+.DS_Store
+Thumbs.db
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db

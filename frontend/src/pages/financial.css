@@ -1,0 +1,19 @@
+.admin-nav-group{display:grid;gap:.2rem;margin-bottom:.65rem}
+.admin-nav-group>p{margin:.4rem .5rem 0}
+.profit-report .card{margin-bottom:1rem}
+.admin-workspace.admin-workspace-collapsed{grid-template-columns:minmax(0,1fr)}
+.admin-toolbar{justify-content:flex-end;margin-bottom:.75rem}
+.operations-dark{color-scheme:dark;color:#e4edf8;background:#111927;--line:#415068;--muted:#bac9dc;--blue:#9cc3ff}
+.operations-dark :is(.topbar,.card,dialog,.workspace>aside,th,input,select,textarea){background:#192539;color:#e4edf8;border-color:var(--line)}
+.operations-dark :is(a,.brand){color:#aecfff}
+.operations-dark :is(button,.button):not(.primary){background:#22344e;color:#e4edf8;border-color:#667f9f}
+.operations-dark :is(button,.button):not(.primary):hover:not(:disabled){background:#30486b}
+.operations-dark :is(nav a.active,.badge){background:#293d5b;color:#e4edf8}
+.operations-dark .recharts-cartesian-axis-tick-value{fill:#bac9dc}
+.operations-dark .recharts-default-tooltip{color:#17243a}
+@media print{
+  .operations-dark:has(.profit-report),.operations-dark .profit-report :is(.card,th){color:#17243a;background:#fff;--muted:#4d5c73}
+  body:has(.profit-report) .topbar,body:has(.profit-report) .footer,body:has(.profit-report) .workspace>aside,body:has(.profit-report) .no-print{display:none!important}
+  body:has(.profit-report) .workspace{display:block}
+  .profit-report .table-scroll{overflow:visible}
+}

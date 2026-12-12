@@ -1,0 +1,4 @@
+.auth-card .google-entry{display:grid;gap:.65rem;margin:1.1rem 0;padding-bottom:1rem;border-bottom:1px solid var(--line)}
+.auth-card .google-entry p:last-child{margin-bottom:0}
+.auth-card .store-auth{margin-top:1rem}
+.auth-card .auth-links{display:flex;flex-wrap:wrap;gap:.55rem 1rem;margin:1rem 0 0}
