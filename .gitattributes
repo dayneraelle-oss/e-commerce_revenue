@@ -1,0 +1,8 @@
+# Focus GitHub's language summary on the Python API.
+*.py linguist-detectable
+*.ts -linguist-detectable
+*.tsx -linguist-detectable
+*.js -linguist-detectable
+*.jsx -linguist-detectable
+*.cjs -linguist-detectable
+*.mjs -linguist-detectable
