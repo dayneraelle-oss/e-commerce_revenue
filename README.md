@@ -1,17 +1,18 @@
 # E-Commerce Revenue System (ERD)
 
-TypeScript storefront and operations dashboard backed by Express, Prisma and PostgreSQL. The React application uses Vite, React Router, TanStack Query and Recharts. Money is stored as integer Philippine centavos; timestamps represent UTC and report dates use Asia/Manila.
+Storefront and operations dashboard with a Python FastAPI entry point, PostgreSQL, and a React frontend. FastAPI serves health, public categories and product reads. It starts a private Express/Prisma worker for the workflows that are still being migrated. Money is stored as integer Philippine centavos; timestamps represent UTC and report dates use Asia/Manila.
 
-- `backend/src/` — HTTP API, authentication, transactions and financial reports
+- [`backend/storefront/`](backend/storefront/) — Python API entry point and public catalog
+- `backend/src/` — compatibility API for authentication, checkout, seller operations, and reports
 - `backend/prisma/` — schema, SQL migrations and repeatable local seed
 - `frontend/src/` — storefront, account, orders and back office
-- [`docs/erd.md`](docs/erd.md) · [`docs/api.md`](docs/api.md) · [`docs/deployment.md`](docs/deployment.md) · [`docs/verification.md`](docs/verification.md)
+- [`docs/erd.md`](docs/erd.md) · [`docs/api.md`](docs/api.md) · [`docs/deployment.md`](docs/deployment.md) · [`docs/python-backend.md`](docs/python-backend.md) · [`docs/verification.md`](docs/verification.md)
 
-The previous Python application and JavaScript/PWA source are retained in the repository. Run the TypeScript entry points below. Do not load the legacy SQL files into the new Prisma database.
+The previous dashboard under `backend/app/` uses a separate schema. For the current storefront, use `backend/storefront/` and the Prisma migrations below.
 
 ## Local setup
 
-Install **Node.js 22**, npm, and **PostgreSQL 16 or newer**, or use an existing PostgreSQL server. Start PostgreSQL and set `DATABASE_URL` in `backend/.env` to a database dedicated to this app. Check that PostgreSQL is reachable (the default port is 5432) and ports 4000 and 5173 are available for the API and storefront. Copy the environment examples from the project root if you don't already have `.env` files.
+Install **Python 3.11+**, **Node.js 22**, npm, and **PostgreSQL 16 or newer**. Set `DATABASE_URL` in `backend/.env` to the storefront database using the `public` schema. Check that PostgreSQL is reachable and ports 4000 and 5173 are available. Copy the environment examples from the project root if you don't already have `.env` files.
 
 ```powershell
 Copy-Item backend/.env.example backend/.env
@@ -30,9 +31,17 @@ cd backend
 npm ci
 npx prisma generate
 npx prisma migrate deploy
+npm run build
 ```
 
-For a clean store on Windows, run `powershell -NoProfile -File .\scripts\setup-store.ps1` from `backend`. It saves a session secret if needed, disables the demo flags, and prompts for your administrator email and password without saving the password to `.env`. On other platforms, generate `SESSION_SECRET` with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`, set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the seed command, and run `npm run seed` with `SEED_DEMO=false`. Start the API with `npm run dev`.
+For a clean store on Windows, run `powershell -NoProfile -File .\scripts\setup-store.ps1` from `backend`. It saves a session secret if needed, disables the demo flags, and prompts for your administrator email and password without saving the password to `.env`. On other platforms, generate `SESSION_SECRET` with `python -c "import secrets; print(secrets.token_hex(32))"`, set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the seed command, and run `npm run seed` with `SEED_DEMO=false`.
+
+Start the Python API from `backend` in a virtual environment:
+
+```sh
+python -m pip install -r requirements.txt
+python -m storefront
+```
 
 In a second terminal from the project root:
 

@@ -2,13 +2,13 @@
 
 ## Render backend
 
-Create a PostgreSQL instance and a Node web service from this workspace after it is in Git. Set the root to `backend`, Node to 22 (`NODE_VERSION=22`), and configure:
+Create a PostgreSQL instance and a Docker web service. Use `backend` as the build context with `backend/Dockerfile`, which provides Python and the Node 22 compatibility worker. See the [Python backend guide](python-backend.md) for the migration status.
 
-- Build: `npm ci && npx prisma generate && npm run build`. Build must install development dependencies; if the platform omits them, use `npm ci --include=dev`.
+- Build: the Dockerfile installs both sets of dependencies and builds the compatibility worker.
 - Pre-deploy (or one-time release command): `npx prisma migrate deploy`.
-- Start: `npm start`; the server binds `0.0.0.0` and Render supplies `PORT`.
+- Start: `python -m storefront` (the Docker default); the server binds `0.0.0.0` and Render supplies `PORT`.
 - Health check: `/api/v1/health`.
-- Environment: `DATABASE_URL`, `NODE_ENV=production`, a random `SESSION_SECRET`, and `FRONTEND_ORIGIN=https://<production-frontend-host>`. Configure `TRUST_PROXY_HOPS` only once the actual trusted proxy chain is known. Without it, rate limits may be shared behind a proxy; do not blindly trust forwarded addresses.
+- Environment: `DATABASE_URL` using the `public` schema, `NODE_ENV=production`, a random `SESSION_SECRET`, and `FRONTEND_ORIGIN=https://<production-frontend-host>`. Set `FORWARDED_ALLOW_IPS` to your trusted reverse proxy addresses if the proxy forwards client IPs.
 - Bootstrap the admin using `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_DEMO=false`, then `npm run seed` in a release shell with the required dependencies. Remove the seed password from service configuration afterward. The seed does not reset existing credentials.
 
 ## Vercel frontend
