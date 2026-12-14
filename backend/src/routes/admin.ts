@@ -4,12 +4,15 @@ import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {audit,conflict,db,id,meta,method,missing,money,orderInclude,page,paging,param,person,positiveMoney,serial,status,text,photoSelect,Problem} from '../core';
 import {actor,guard,isAdminRole} from '../middleware/auth';
-import {businessSettings,capture,refund,refundBody,transition} from '../services/commerce';
+import {businessSettings,capture,checkoutKey,refund,refundBody,transition} from '../services/commerce';
 import {decideReturn,returnDecision} from '../services/returns';
 import {normalizePhoto,photoLimit,photoTypes} from '../services/photos';
 import {recordSellerPayout,sellerSettlement} from '../services/settlements';
 import {labelShipment,manageShipment,shipmentAction,syncShipment} from '../services/courier';
 import {importStatement,previewStatement,statementBody} from '../services/remittance-import';
+import {invoiceBody,issueInvoice,issuerBody,voidInvoice} from '../services/invoices';
+import {operationsHealth} from '../services/operations-health';
+import {emailConfigured} from '../services/email';
 import {business} from './business';
 
 export const admin=Router();
@@ -24,6 +27,10 @@ admin.use((req,res,next)=>{
   return staff.includes(area)?next():guard('ADMIN')(req,res,next);
 });
 admin.use('/business',business);
+admin.get('/operations-health',async(_req,res)=>res.json({data:{
+  alerts:await operationsHealth(),
+  services:{passwordRecovery:emailConfigured('recovery'),orderEmail:emailConfigured('order'),courier:!!(process.env.COD_COURIER_URL?.trim()&&process.env.COD_COURIER_TOKEN?.trim()),externalMonitor:(process.env.OPERATIONS_MONITOR_TOKEN?.trim().length??0)>=32},
+}}));
 const sellerScope=(req:Request)=>req.identity?.role==='SELLER'?{sellerId:actor(req)}:{};
 function enforceOwnerPermission(req:Request,sellerId:string|null|undefined){if(sellerId!==undefined&&!isAdminRole(req.identity?.role)) throw new Problem(403,'FORBIDDEN','Only administrators can assign product ownership');}
 async function checkSeller(tx:Prisma.TransactionClient,sellerId:string|null|undefined){if(sellerId&&!await tx.user.findFirst({where:{id:sellerId,role:'SELLER',active:true}})) conflict('Choose an active seller');}
@@ -233,7 +240,29 @@ admin.post('/payments/:id/refunds',async(req,res)=>{
   const paymentId=param(req),body=refundBody.parse(req.body);
   if(!await db.payment.findFirst({where:{id:paymentId,method:'COD'},select:{id:true}}))missing();
   if(body.providerRefundId)conflict('Only cash refunds are available');
-  res.status(201).json({data:await refund(paymentId,actor(req),body)});
+  const key=checkoutKey.parse(req.get('Idempotency-Key'));
+  res.status(201).json({data:await refund(paymentId,actor(req),body,undefined,key)});
+});
+admin.get('/sales-invoices/issuer',async(_req,res)=>res.json({data:await db.invoiceIssuer.findUnique({where:{id:1}})}));
+admin.put('/sales-invoices/issuer',async(req,res)=>{
+  const input=issuerBody.parse(req.body);
+  const data=await serial(async tx=>{
+    const row=await tx.invoiceIssuer.upsert({where:{id:1},create:{id:1,...input},update:input});
+    await audit(tx,actor(req),'INVOICE_ISSUER_UPDATED','InvoiceIssuer','00000000-0000-4000-8000-000000000001');
+    return row;
+  });res.json({data});
+});
+admin.get('/sales-invoices',async(req,res)=>{
+  const q=page.parse(req.query),where={OR:q.search?[{number:contains(q.search)},...(id.safeParse(q.search).success?[{orderId:q.search}]:[])]:undefined};
+  await list(res,q,db.salesInvoice.findMany({where,...paging(q),orderBy:[{issuedAt:'desc'},{id:'desc'}],select:{id:true,orderId:true,number:true,issuedAt:true,voidedAt:true}}),db.salesInvoice.count({where}));
+});
+admin.get('/sales-invoices/:id',async(req,res)=>{
+  const data=await db.salesInvoice.findUnique({where:{id:param(req)}});if(!data)missing();res.json({data});
+});
+admin.post('/sales-invoices/order/:id',async(req,res)=>res.status(201).json({data:await issueInvoice(param(req),actor(req),invoiceBody.parse(req.body))}));
+admin.patch('/sales-invoices/:id/void',async(req,res)=>{
+  const {reason}=z.object({reason:text}).strict().parse(req.body);
+  res.json({data:await voidInvoice(param(req),actor(req),reason)});
 });
 admin.get('/payments/pending-refunds',async(req,res)=>{
   const q=page.parse(req.query),where={pendingRefundAt:{not:null}};
@@ -281,7 +310,7 @@ admin.patch('/order-costs/:id',async(req,res)=>{
 admin.patch('/returns/:id',async(req,res)=>res.json({data:await decideReturn(actor(req),param(req),returnDecision.parse(req.body))}));
 admin.get('/returns',async(req,res)=>{
   const q=page.extend({status:z.enum(['REQUESTED','APPROVED','REJECTED','COMPLETED']).optional()}).parse(req.query);
-  const where={status:q.status,reason:q.search?contains(q.search):undefined};
+  const where={status:q.status,OR:q.search?[{reason:contains(q.search)},...(id.safeParse(q.search).success?[{orderItem:{orderId:q.search}}]:[])]:undefined};
   await list(res,q,db.returnRequest.findMany({where,...paging(q),orderBy:[{createdAt:'desc'},{id:'desc'}],include:{orderItem:{include:{order:{include:{payments:true}}}}}}),db.returnRequest.count({where}));
 });
 admin.get('/expenses',async(req,res)=>{

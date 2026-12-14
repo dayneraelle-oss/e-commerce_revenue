@@ -1,0 +1,27 @@
+name: Hosted storefront health
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    env:
+      ERD_STOREFRONT_ORIGIN: ${{ vars.ERD_STOREFRONT_ORIGIN }}
+      ERD_MONITOR_ORIGIN: ${{ vars.ERD_MONITOR_ORIGIN }}
+      OPERATIONS_MONITOR_TOKEN: ${{ secrets.OPERATIONS_MONITOR_TOKEN }}
+      ERD_ALERT_WEBHOOK: ${{ secrets.ERD_ALERT_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify public storefront and API proxy
+        if: env.ERD_STOREFRONT_ORIGIN != ''
+        run: node backend/scripts/hosted-smoke.cjs
+      - name: Check operational alerts
+        if: always() && env.ERD_MONITOR_ORIGIN != '' && env.OPERATIONS_MONITOR_TOKEN != ''
+        working-directory: backend
+        run: |
+          npm ci --omit=dev
+          node scripts/operations-check.cjs

@@ -59,12 +59,17 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   addresses Address[]
+  savedProducts SavedProduct[]
+  mfa AdminMfa?
   products Product[]
   sellerPayouts SellerPayout[]
   cart Cart?
   orders Order[]
   sessions Session[]
   notifications Notification[]
+  verificationApplications BusinessVerification[] @relation("VerificationOwner")
+  verificationReviews BusinessVerification[] @relation("VerificationReviewer")
+  verificationMessages VerificationMessage[]
   auditLogs AuditLog[]
   movements InventoryMovement[]
   expenses Expense[]
@@ -72,6 +77,7 @@ model User {
 model Session {
   id String @id @default(uuid()) @db.Uuid
   tokenHash String @unique
+  mfaVerified Boolean @default(false)
   userId String @db.Uuid
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
@@ -79,6 +85,13 @@ model Session {
   updatedAt DateTime @updatedAt
   @@index([expiresAt])
   @@index([userId])
+}
+model AdminMfa {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  encryptedSecret String
+  lastCounter Int
+  recoveryHashes String[]
 }
 model Address {
   id String @id @default(uuid()) @db.Uuid
@@ -114,12 +127,22 @@ model Product {
   categoryId String @db.Uuid
   category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   cartItems CartItem[]
+  savedBy SavedProduct[]
   orderItems OrderItem[]
   movements InventoryMovement[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([categoryId])
   @@index([sellerId, active])
+}
+model SavedProduct {
+  userId String @db.Uuid
+  productId String @db.Uuid
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@id([userId, productId])
+  @@index([productId])
 }
 model ProductPhoto {
   id String @id @default(uuid()) @db.Uuid
@@ -177,6 +200,7 @@ model Order {
   coupon Coupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)
   items OrderItem[]
   payments Payment[]
+  salesInvoice SalesInvoice?
   notifications Notification[]
   movements InventoryMovement[]
   createdAt DateTime @default(now())
@@ -188,12 +212,34 @@ model Order {
   @@index([reservationExpiresAt])
   @@index([trackingNumber])
 }
+
+model InvoiceIssuer {
+  id Int @id
+  legalName String
+  tin String
+  registeredAddress String
+}
+
+model SalesInvoice {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @unique @db.Uuid
+  order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
+  number String @unique
+  issuedAt DateTime
+  issuedBy String @db.Uuid
+  snapshot Json
+  voidedAt DateTime?
+  voidReason String?
+  @@index([issuedAt])
+}
 model Notification {
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  orderId String @db.Uuid
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId String? @db.Uuid
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  verificationId String? @db.Uuid
+  verification BusinessVerification? @relation(fields: [verificationId], references: [id], onDelete: Cascade)
   title String
   forSeller Boolean @default(false)
   deliveries NotificationDelivery[]
@@ -202,6 +248,45 @@ model Notification {
   @@index([userId, createdAt, id])
   @@index([userId, readAt])
   @@index([orderId])
+  @@index([verificationId])
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model BusinessVerification {
+  id String @id @default(uuid()) @db.Uuid
+  sellerId String @db.Uuid
+  seller User @relation("VerificationOwner", fields: [sellerId], references: [id], onDelete: Restrict)
+  reviewerId String? @db.Uuid
+  reviewer User? @relation("VerificationReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  businessName String
+  registry String
+  registrationNumber String
+  status VerificationStatus @default(PENDING)
+  decisionNote String?
+  decidedAt DateTime?
+  createdAt DateTime @default(now())
+  messages VerificationMessage[]
+  notifications Notification[]
+  @@index([sellerId, createdAt])
+  @@index([reviewerId, status, createdAt])
+}
+
+model VerificationMessage {
+  id String @id @default(uuid()) @db.Uuid
+  verificationId String @db.Uuid
+  verification BusinessVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  senderId String @db.Uuid
+  sender User @relation(fields: [senderId], references: [id], onDelete: Restrict)
+  body String?
+  mediaType String?
+  fileBytes Bytes?
+  createdAt DateTime @default(now())
+  @@index([verificationId, createdAt, id])
 }
 model NotificationDelivery {
   notificationId String @db.Uuid

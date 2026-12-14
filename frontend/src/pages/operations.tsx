@@ -1,10 +1,21 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
+import {useLocation} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
 import {api,get,localDate,peso,queryString,send,type Order,type User} from '../api/erd';
 import {Dialog,Empty,ErrorMessage,Loading,Pagination} from '../components/erd-ui';
-import {useAction} from '../hooks/erd';
+import {useAction,useAuthProviders} from '../hooks/erd';
 import {Table} from './admin';
 import {fields} from './store';
+
+const alertLabels={unpaidDelivered:'Delivered orders awaiting cash confirmation',overdueRemittances:'Overdue COD remittances',deliveryFailures:'Delayed or failed customer notifications',courierExceptions:'Courier exceptions',staleCourierUpdates:'Stale courier tracking updates'};
+const serviceLabels={passwordRecovery:'Password recovery email',orderEmail:'Order email',courier:'Automatic courier tracking',externalMonitor:'External monitoring access'};
+export function OperationsHealth(){
+  const status=useQuery({queryKey:['operations-health'],queryFn:()=>get<{alerts:Record<keyof typeof alertLabels,number>;services:Record<keyof typeof serviceLabels,boolean>}>('/admin/operations-health'),refetchInterval:60_000});
+  return <section><h1>Operations health</h1><ErrorMessage error={status.error} retry={()=>void status.refetch()}/>{status.isPending&&<Loading/>}{status.data&&<>
+    <div className="card"><h2>Items requiring attention</h2><ul>{(Object.keys(alertLabels) as (keyof typeof alertLabels)[]).map(key=><li key={key}>{alertLabels[key]}: <strong>{status.data!.alerts[key]}</strong></li>)}</ul></div>
+    <div className="card"><h2>Service configuration</h2><p>Configured services still need a live delivery or integration check.</p><ul>{(Object.keys(serviceLabels) as (keyof typeof serviceLabels)[]).map(key=><li key={key}>{serviceLabels[key]}: {status.data!.services[key]?'Configured':'Not configured'}</li>)}</ul></div>
+  </>}</section>;
+}
 
 type Payout={id:string;amount:number;reference:string;createdAt:string;reconciledAt:string|null};
 type Settlement={balance:{netMerchandise:number;commission:number;paid:number;balance:number;earned:number;pending:number;available:number};payouts:Payout[]};
@@ -50,15 +61,18 @@ function ShipmentRecovery({order,close}:{order:StaffOrder;close:()=>void}){
     <label>Reason or courier reference<input name="reason" maxLength={200} required/></label><ErrorMessage error={save.error}/><button className="primary" disabled={save.isPending}>Save shipment action</button></form>}</Dialog>;
 }
 export function ShipmentTracking(){
-  const [search,setSearch]=useState(''),[page,setPage]=useState(1),[selected,setSelected]=useState<Order|null>(null);
-  const [status,setStatus]=useState<Order['status']>('PROCESSING');
+  const location=useLocation(),providers=useAuthProviders(),courierEnabled=providers.data?.courier===true;
+  const readStatus=(search:string):Order['status']=>{const status=new URLSearchParams(search).get('status');return status==='SHIPPED'||status==='DELIVERED'?status:'PROCESSING';};
+  const [search,setSearch]=useState(()=>new URLSearchParams(location.search).get('search')??''),[page,setPage]=useState(1),[selected,setSelected]=useState<Order|null>(null);
+  const [status,setStatus]=useState(()=>readStatus(location.search));
+  useEffect(()=>{setSearch(new URLSearchParams(location.search).get('search')??'');setStatus(readStatus(location.search));setPage(1);},[location.search]);
   const path='/admin/orders'+queryString({status,search:search.trim(),page});
   const [resolving,setResolving]=useState<StaffOrder|null>(null);
   const query=useQuery({queryKey:['tracking',path],queryFn:()=>api<StaffOrder[]>(path)});
   const save=useAction(({id,...details}:{id:string;carrier:string;trackingNumber:string})=>send(`/admin/orders/${id}/tracking`,'PATCH',details));
   const courier=useAction(({id,op}:{id:string;op:'courier-label'|'courier-sync'})=>send(`/admin/orders/${id}/${op}`,'POST'));
-  return <><h1>Shipment tracking</h1><div className="filters"><label>Order ID or customer email<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label><label>Order status<select value={status} onChange={e=>{setStatus(e.target.value as Order['status']);setPage(1);}}><option value="PROCESSING">Processing</option><option value="SHIPPED">Shipped</option><option value="DELIVERED">Delivered</option></select></label></div>
-    <ErrorMessage error={query.error??courier.error}/>{query.isPending&&<Loading/>}{query.data&&<Table items={query.data.data} rowKey={o=>o.id} columns={[{title:'Order',render:o=>o.id.slice(0,8)},{title:'Customer',render:o=>o.customer?.email},{title:'Carrier',render:o=>o.carrier??'—'},{title:'Tracking number',render:o=>o.trackingNumber??'—'},{title:'Shipment status',render:o=>o.deliveryIssue??(o.courierLabelPending?'Label confirmation pending':o.courierStatus??'—')},{title:'Action',render:o=><div className="actions">{o.courierShipmentId?<><button disabled={courier.isPending} onClick={()=>courier.mutate({id:o.id,op:'courier-sync'})}>Sync status</button>{o.courierLabelUrl&&!o.deliveryIssue&&<a href={o.courierLabelUrl} target="_blank" rel="noreferrer">Open label</a>}</>:<>{!o.courierLabelPending&&!o.deliveryIssue&&<button onClick={()=>{save.reset();setSelected(o);}}>Edit tracking</button>}{o.status==='PROCESSING'&&!o.trackingNumber&&<button disabled={courier.isPending} onClick={()=>courier.mutate({id:o.id,op:'courier-label'})}>{o.courierLabelPending?'Retry label confirmation':'Create COD label'}</button>}</>}{!o.courierLabelPending&&(o.status==='SHIPPED'||o.status==='PROCESSING'&&o.trackingNumber)&&<button onClick={()=>setResolving(o)}>Resolve shipment</button>}</div>}]}/>}
+  return <><h1>Shipment tracking</h1>{providers.data&&!courierEnabled&&<p className="muted">Automatic courier tools are unavailable. You can still enter tracking manually.</p>}<div className="filters"><label>Order ID or customer email<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label><label>Order status<select value={status} onChange={e=>{setStatus(e.target.value as Order['status']);setPage(1);}}><option value="PROCESSING">Processing</option><option value="SHIPPED">Shipped</option><option value="DELIVERED">Delivered</option></select></label></div>
+    <ErrorMessage error={query.error??courier.error??providers.error}/>{query.isPending&&<Loading/>}{query.data&&<Table items={query.data.data} rowKey={o=>o.id} columns={[{title:'Order',render:o=>o.id.slice(0,8)},{title:'Customer',render:o=>o.customer?.email},{title:'Carrier',render:o=>o.carrier??'—'},{title:'Tracking number',render:o=>o.trackingNumber??'—'},{title:'Shipment status',render:o=>o.deliveryIssue??(o.courierLabelPending?'Label confirmation pending':o.courierStatus??'—')},{title:'Action',render:o=><div className="actions">{o.courierShipmentId?<>{courierEnabled&&<button disabled={courier.isPending} onClick={()=>courier.mutate({id:o.id,op:'courier-sync'})}>Sync status</button>}{o.courierLabelUrl&&!o.deliveryIssue&&<a href={o.courierLabelUrl} target="_blank" rel="noreferrer">Open label</a>}</>:<>{!o.courierLabelPending&&!o.deliveryIssue&&<button onClick={()=>{save.reset();setSelected(o);}}>Edit tracking</button>}{courierEnabled&&o.status==='PROCESSING'&&!o.trackingNumber&&<button disabled={courier.isPending} onClick={()=>courier.mutate({id:o.id,op:'courier-label'})}>{o.courierLabelPending?'Retry label confirmation':'Create COD label'}</button>}</>}{!o.courierLabelPending&&(!o.courierShipmentId||courierEnabled||o.deliveryIssue==='RETURNED')&&(o.status==='SHIPPED'||o.status==='PROCESSING'&&o.trackingNumber)&&<button onClick={()=>setResolving(o)}>Resolve shipment</button>}</div>}]}/>}
     {resolving&&<ShipmentRecovery order={resolving} close={()=>setResolving(null)}/>}
     <Pagination page={page} setPage={setPage} meta={query.data?.meta}/>{selected&&<Dialog title={`Tracking · ${selected.id.slice(0,8)}`} close={()=>setSelected(null)}><form onSubmit={e=>{e.preventDefault();const f=fields(e);save.mutate({id:selected.id,carrier:f.carrier,trackingNumber:f.trackingNumber},{onSuccess:()=>setSelected(null)});}}>
       <label>Carrier<input name="carrier" maxLength={80} defaultValue={selected.carrier??''} required/></label><label>Tracking number<input name="trackingNumber" maxLength={120} defaultValue={selected.trackingNumber??''} required/></label><ErrorMessage error={save.error}/><button disabled={save.isPending} className="primary">Save tracking</button></form></Dialog>}</>;

@@ -1,6 +1,8 @@
 export type Role='CUSTOMER'|'SELLER'|'STAFF'|'ADMIN'|'SUPER_ADMIN';
 export const isAdminRole=(role?:Role)=>role==='ADMIN'||role==='SUPER_ADMIN';
+export const homeForRole=(role:Role)=>role==='CUSTOMER'?'/dashboard':role==='SELLER'?'/seller':'/admin';
 export type SignupRole=Extract<Role,'CUSTOMER'|'SELLER'>;
+export type AuthProviders={google:boolean;passwordRecovery:boolean;courier?:boolean};
 export type Status='PENDING'|'CONFIRMED'|'PROCESSING'|'SHIPPED'|'DELIVERED'|'CANCELLED';
 export type Method='COD'|'DEMO_ONLINE'|'CARD_ONLINE';
 export type User={id:string;email:string;name:string;role:Role;active:boolean};
@@ -35,6 +37,7 @@ export async function api<T>(path:string,init?:{method?:string;body?:unknown;key
 export async function get<T>(path:string){return (await api<T>(path)).data;}
 export async function send<T>(path:string,method:string,body?:unknown,key?:string){return (await api<T>(path,{method,body,key})).data;}
 export async function uploadPhoto(id:string,file:File){return (await request(`/admin/products/${id}/photo`,{method:'PUT',file})).json();}
+export async function uploadVerificationDocument(id:string,file:File){await request(`/verifications/${id}/documents`,{method:'POST',file});}
 export const productPhotoUrl=(product:Pick<Product,'id'|'photo'|'imageUrl'>)=>product.photo?`${apiBase}/products/${product.id}/photo?v=${encodeURIComponent(product.photo.updatedAt)}`:product.imageUrl;
 export async function download(path:string,name:string){const url=URL.createObjectURL(await (await request(path)).blob());const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export const queryString=(fields:Record<string,string|number|undefined>)=>{const p=new URLSearchParams();for(const [key,value] of Object.entries(fields)) if(value!==undefined && value!=='') p.set(key,String(value));return `?${p}`;};

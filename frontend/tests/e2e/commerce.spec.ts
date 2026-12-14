@@ -12,12 +12,54 @@ test('a signed-out seller URL opens sign-in through the local API proxy',async({
   await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
 });
 
-test('seller registration requires Google instead of a store password',async({page},info)=>{
+test('seller registration offers email and a store password',async({page},info)=>{
   test.skip(info.project.name!=='desktop','Desktop seller signup');
   await page.goto('/register?role=seller');
   await expect(page.getByLabel('Account type')).toHaveValue('SELLER');
-  await expect(page.getByText('Choose your account type, then verify your identity with Google.')).toBeVisible();
-  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.getByLabel('Store password')).toBeVisible();
+  await page.getByLabel('Name',{exact:true}).fill('New Seller');
+  await page.getByLabel('Email',{exact:true}).fill(`seller-${randomUUID()}@example.test`);
+  await page.getByLabel('Store password',{exact:true}).fill('Example-seller-password-123!');
+  await page.getByRole('button',{name:'Create seller account'}).click();
+  await expect(page).toHaveURL(/\/seller$/);
+  await expect(page.getByRole('heading',{name:'Seller dashboard'})).toBeVisible();
+});
+
+test('seller submits a private verification and opens the admin decision from Notifications',async({page,browser,baseURL},info)=>{
+  const adminEmail=process.env.E2E_ADMIN_EMAIL,adminPassword=process.env.E2E_ADMIN_PASSWORD;
+  test.skip(info.project.name!=='desktop'||!adminEmail||!adminPassword,'Requires a seeded administrator');
+  const name=`Verification ${randomUUID()}`;
+  await page.goto('/register?role=seller');
+  await page.getByLabel('Name',{exact:true}).fill('Verification Seller');
+  await page.getByLabel('Email',{exact:true}).fill(`verification-${randomUUID()}@example.test`);
+  await page.getByLabel('Store password',{exact:true}).fill('Example-seller-password-123!');
+  await page.getByRole('button',{name:'Create seller account'}).click();
+  await page.getByRole('link',{name:'Business verification',exact:true}).click();
+  await page.getByLabel('Registered business name').fill(name);
+  await page.getByLabel('Registration number').fill('TEST-123');
+  await page.getByRole('button',{name:'Submit application'}).click();
+  const file=Buffer.from('%PDF-test fixture');
+  await page.getByLabel('Document (PDF, JPEG, or PNG; up to 4 MB)').setInputFiles({name:'registration.pdf',mimeType:'application/pdf',buffer:file});
+  await page.getByRole('button',{name:'Upload document'}).click();
+  await expect(page.getByRole('button',{name:'Download document (PDF)'})).toBeVisible();
+
+  const admin=await browser.newPage({baseURL});
+  try{
+    await admin.goto('/admin/verifications');
+    await admin.getByLabel('Email',{exact:true}).fill(adminEmail!);
+    await admin.getByLabel('Store password',{exact:true}).fill(adminPassword!);
+    await admin.getByRole('button',{name:'Sign in',exact:true}).click();
+    await admin.getByRole('listitem').filter({has:admin.getByRole('heading',{name,exact:true})}).getByRole('button',{name:'Claim review'}).click();
+    const download=admin.waitForEvent('download');
+    await admin.getByRole('button',{name:'Download document (PDF)'}).click();
+    expect((await download).suggestedFilename()).toBe('verification-document.pdf');
+    await admin.getByLabel('Decision note').fill('Registration reviewed and approved.');
+    await admin.getByRole('button',{name:'Save decision'}).click();
+    await expect(admin.getByRole('heading',{name:'Review decision'})).toBeVisible();
+  }finally{await admin.close();}
+  await page.goto('/notifications');
+  await page.getByRole('listitem').filter({hasText:'Your business verification was approved'}).getByRole('link',{name:'View verification'}).click();
+  await expect(page.getByText('Registration reviewed and approved.')).toBeVisible();
 });
 
 test('seller signs in, restores the dashboard on refresh, and sees only own listings',async({page},info)=>{
@@ -28,6 +70,13 @@ test('seller signs in, restores the dashboard on refresh, and sees only own list
   await page.getByLabel('Store password',{exact:true}).fill(password!);
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Seller dashboard'})).toBeVisible();
+  const nav=page.getByRole('navigation',{name:'Main navigation'});
+  await expect(page.getByRole('navigation',{name:'Seller navigation'}).getByRole('link',{name:'Dashboard',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Quick Actions'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Add product'})).toBeVisible();
+  await expect(nav.getByRole('link',{name:'Cart',exact:true})).toHaveCount(0);
+  await page.goto('/login');
+  await expect(page).toHaveURL(/\/seller$/);
   await page.reload();
   await expect(page.getByRole('heading',{name:'Seller dashboard'})).toBeVisible();
   await page.getByRole('link',{name:'My products',exact:true}).click();
@@ -40,6 +89,7 @@ test('seller signs in, restores the dashboard on refresh, and sees only own list
 test('seller uploads a stocked listing and customer orders it',async({page},info)=>{
   const email=process.env.E2E_SELLER_EMAIL,password=process.env.E2E_SELLER_PASSWORD;
   test.skip(info.project.name!=='desktop'||!email||!password,'Requires the seeded seller and customer');
+  const uncaught:string[]=[];page.on('pageerror',e=>uncaught.push(e.message));
   const name=`Test listing ${randomUUID().slice(0,8)}`;
   async function signIn(account:string,secret:string){
     await page.goto('/login',{waitUntil:'domcontentloaded'});await page.getByLabel('Email',{exact:true}).fill(account);
@@ -88,9 +138,13 @@ test('seller uploads a stocked listing and customer orders it',async({page},info
   await row.getByRole('button',{name:'Publish',exact:true}).click();
   await page.getByRole('dialog',{name:'Publish this product?'}).getByRole('button',{name:'Confirm',exact:true}).click();
   await expect(row.getByRole('cell',{name:'In stock',exact:true})).toBeVisible();
+  await page.locator('summary[aria-label="Account menu"]').click();
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('link',{name:'Sign in',exact:true})).toBeVisible();
   await signIn('customer@example.test','Local-demo-only-123!');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole('heading',{name:'Shop Smarter with ShopEase'}),`Browser errors: ${uncaught.join('; ')}`).toBeVisible({timeout:12000});
+  await page.getByRole('link',{name:'Shop',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Product catalog'})).toBeVisible();
   await page.getByLabel('Search products').fill(name);
   await page.getByRole('heading',{name,exact:true}).getByRole('link').click();
@@ -105,6 +159,7 @@ test('seller uploads a stocked listing and customer orders it',async({page},info
   await page.getByRole('button',{name:'Place order'}).click();
   await expect(page.getByText('Order receipt · Not a tax invoice')).toBeVisible();
   await expect(page.getByText('Cash on delivery · UNPAID')).toBeVisible();
+  expect(uncaught).toEqual([]);
 });
 
 test('mobile customer signs in, shops, reloads cart, checks out and opens a receipt',async({page},info)=>{
@@ -113,27 +168,50 @@ test('mobile customer signs in, shops, reloads cart, checks out and opens a rece
   await page.goto('/login');
   await page.getByLabel('Email',{exact:true}).fill('customer@example.test');
   await page.getByLabel('Store password',{exact:true}).fill('Local-demo-only-123!');await page.getByRole('button',{name:'Sign in',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Product catalog'})).toBeVisible();
-  await page.getByRole('link',{name:'Profile',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Shop Smarter with ShopEase'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.getByRole('link',{name:'My Account',exact:true}).click();
   await page.getByRole('button',{name:'Add address'}).click();
   const address=page.getByRole('dialog',{name:'Add address'});
-  for(const [label,value] of [['Recipient','Mobile Customer'],['Street address','1 Test Street'],['City / municipality','Manila'],['Province','Metro Manila'],['Postal code','1000'],['Phone','09170000000']]) await address.getByLabel(label,{exact:true}).fill(value);
+  const recipient=`Mobile Customer ${randomUUID().slice(0,8)}`;
+  for(const [label,value] of [['Recipient',recipient],['Street address','1 Test Street'],['City / municipality','Manila'],['Province','Metro Manila'],['Postal code','1000'],['Phone','09170000000']]) await address.getByLabel(label,{exact:true}).fill(value);
   await address.getByRole('button',{name:'Save address'}).click();
-  await expect(page.getByText('Mobile Customer · 1 Test Street, Manila')).toBeVisible();
-  await page.getByRole('link',{name:'Products',exact:true}).click();
+  await expect(page.getByText(`${recipient} · 1 Test Street, Manila`)).toBeVisible();
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.getByRole('link',{name:'Shop',exact:true}).click();
   await page.getByLabel('Search products').fill('Ceramic Mug');
   await page.getByRole('button',{name:'Add Ceramic Mug to cart',exact:true}).click();await page.getByRole('link',{name:'View cart'}).click();
   await page.reload();await expect(page.getByRole('link',{name:'Ceramic Mug'})).toBeVisible();
-  await page.getByRole('link',{name:'Continue to checkout'}).click();
-  await page.getByLabel('Use a saved address').selectOption({label:'Mobile Customer — 1 Test Street'});
+  const mug=page.locator('article').filter({has:page.getByRole('link',{name:'Ceramic Mug'})});
+  if(await mug.getByLabel('Quantity').inputValue()!=='1'){
+    await mug.getByLabel('Quantity').fill('1');
+    const updated=page.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname.startsWith('/api/v1/cart/items/'));
+    await mug.getByRole('button',{name:'Update',exact:true}).click();
+    expect((await updated).ok()).toBe(true);
+  }
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link',{name:'Order now'})).toHaveAttribute('href','/checkout');
+  await page.getByRole('link',{name:'Order now'}).click();
+  await page.getByLabel('Use a saved address').selectOption({label:`${recipient} — 1 Test Street`});
   await expect(page.getByLabel('Postal code',{exact:true})).toHaveValue('1000');
   await page.getByLabel('Discount code (optional)').fill('WELCOME10');
   await page.getByRole('button',{name:'Review total'}).click();
   await expect(page.getByRole('heading',{name:'Review your order'})).toBeVisible();
   await expect(page.locator('p').filter({hasText:/^Total\s*₱500\.00$/})).toBeVisible();
+  await page.route('**/api/v1/checkout',route=>route.fulfill({status:409,json:{error:{code:'CONFLICT',message:'Your quote changed. Review the updated total before placing the order'}}}),{times:1});
+  await page.getByRole('button',{name:'Place order'}).click();
+  await expect(page.getByRole('alert')).toContainText('Your quote changed');
+  await page.getByRole('button',{name:'Review total'}).click();
+  await expect(page.getByRole('button',{name:'Place order'})).toBeEnabled();
   await page.getByRole('button',{name:'Place order'}).click();await expect(page).toHaveURL(/\/orders\/[a-f0-9-]+/);
   await page.reload();await expect(page.getByText('Order receipt · Not a tax invoice')).toBeVisible();
   await expect(page.getByText('Cash on delivery · UNPAID')).toBeVisible();
+  await page.getByRole('link',{name:/^Notifications/}).click();
+  await expect(page.getByRole('heading',{name:'Order placed',exact:true}).first()).toBeVisible();
+  await page.getByLabel('Show alerts').selectOption('unread');
+  await page.getByRole('button',{name:'Mark all as read'}).click();
+  await expect(page.getByText('You’re all caught up.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.goto('/admin/reports');await expect(page.getByRole('heading',{name:'Access forbidden'})).toBeVisible();
   expect(uncaught).toEqual([]);
@@ -146,7 +224,7 @@ test('admin reloads a report and downloads filtered CSV',async({page},info)=>{
   await page.goto('/login');await page.getByLabel('Email',{exact:true}).fill(email!);await page.getByLabel('Store password',{exact:true}).fill(password!);
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Revenue dashboard'})).toBeVisible();
-  await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Reports',exact:true}).click();
+  await page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'Reports',exact:true}).click();
   await expect(page).toHaveURL(/\/admin\/reports$/);
   await expect(page.getByRole('heading',{name:'Financial reports'})).toBeVisible();
   const sessionReload=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/auth/me');
@@ -167,8 +245,8 @@ test('admin records a quoted sale and opens profit and loss',async({page},info)=
   await page.getByLabel('Store password',{exact:true}).fill(password!);
   await page.getByRole('button',{name:'Sign in',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Revenue dashboard'})).toBeVisible();
-  const nav=page.getByRole('navigation',{name:'Administration'});
-  await nav.getByRole('link',{name:'Sales',exact:true}).click();
+  await page.getByText('More operations',{exact:true}).click();
+  await page.getByRole('link',{name:'Sales',exact:true}).click();
   await page.getByRole('combobox',{name:'Customer',exact:true}).selectOption({label:'Demo Customer · customer@example.test'});
   await page.getByRole('combobox',{name:'Product',exact:true}).selectOption({label:'Ceramic Mug · ₱500.00'});
   await page.getByRole('button',{name:'Add line'}).click();
@@ -176,9 +254,11 @@ test('admin records a quoted sale and opens profit and loss',async({page},info)=
   await page.getByRole('button',{name:'Review total'}).click();
   await expect(page.getByText('Total ₱550.00')).toBeVisible();
   await page.getByRole('button',{name:'Record order'}).click();
-  await expect(page.getByRole('status').filter({hasText:'recorded for ₱550.00'})).toBeVisible();
-  await expect(page.getByRole('row').filter({hasText:'customer@example.test'}).filter({hasText:'₱550.00'})).toBeVisible();
-  await nav.getByRole('link',{name:'Profit & Loss'}).click();
+  const confirmation=page.getByRole('status').filter({hasText:'recorded for ₱550.00'});
+  await expect(confirmation).toBeVisible();
+  const orderId=await confirmation.locator('strong').innerText();
+  await expect(page.getByRole('row').filter({hasText:orderId}).filter({hasText:'customer@example.test'}).filter({hasText:'₱550.00'})).toBeVisible();
+  await page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'Revenue',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Profit and loss'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Print / save PDF'})).toBeEnabled();
   await expect(page.getByRole('row').filter({hasText:'Operating profit estimate'})).toBeVisible();

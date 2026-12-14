@@ -19,6 +19,7 @@ from storefront import catalog
 
 BACKEND = Path(__file__).resolve().parents[1]
 API = "/api/v1"
+MIGRATIONS = frozenset(path.parent.name for path in (BACKEND / "prisma" / "migrations").glob("*/migration.sql"))
 HOP_HEADERS = {b"connection", b"keep-alive", b"proxy-authenticate", b"proxy-authorization",
                b"te", b"trailer", b"transfer-encoding", b"upgrade", b"proxy-connection"}
 
@@ -45,7 +46,7 @@ async def lifespan(app):
         "schema", "connection_limit", "pool_timeout", "socket_timeout", "pgbouncer",
         "statement_cache_size", "sslaccept",
     ])
-    engine = create_engine(url, pool_pre_ping=True)
+    engine = create_engine(url, pool_pre_ping=True, pool_timeout=10, connect_args={"connect_timeout": 10})
     transport = httpx.AsyncHTTPTransport(retries=0)
     process = None
     logs = None
@@ -134,7 +135,13 @@ def health(request: Request):
     if request.app.state.worker.returncode is not None:
         return error(503, "UNAVAILABLE", "Compatibility API unavailable")
     with request.app.state.engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
+        ledger = conn.execute(text("SELECT to_regclass('public._prisma_migrations')")).scalar_one()
+        applied = set(conn.execute(text('''
+            SELECT migration_name FROM public."_prisma_migrations"
+            WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+        ''')).scalars()) if ledger else set()
+    if not MIGRATIONS or not MIGRATIONS.issubset(applied):
+        return error(503, "SCHEMA_NOT_READY", "Database setup is incomplete. Ask the store operator to apply the pending migrations.")
     return {"data": {"status": "ok"}}
 
 

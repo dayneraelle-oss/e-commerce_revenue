@@ -1,5 +1,21 @@
 # Local verification
 
+## Store database rollout
+
+Backed up the configured store and restored the backup into isolated PostgreSQL before applying the three pending migrations. Both app builds passed; 14 backend, 22 Python, 5 frontend unit, and 8 applicable Edge browser checks passed with disposable fixtures. The loopback production build returned healthy API and catalog responses against the configured store database after all 19 migrations were applied. No store test account or checkout was created for the smoke check.
+
+## Business verification and storefront check
+
+Both TypeScript builds passed on Windows. All 17 Prisma migrations applied to fresh disposable PostgreSQL databases. The backend suite passed 13 tests, the Python suite passed 22, and the frontend unit suite passed 5. Edge Playwright passed all 8 applicable mobile and desktop workflows (8 browser/project combinations skipped by design), including a seller uploading a verification document, an assigned administrator downloading it and recording a decision, and the seller opening that decision from Notifications. The API suite also checked that other accounts cannot read private verification documents. Hosted services and live providers were not exercised in this run.
+
+## Cash refunds, invoicing and recovery
+
+Backend and frontend builds passed, as did all 12 backend tests, all 5 frontend tests, and the targeted Edge mobile checkout flow. API checks cover simultaneous same-key cash refunds, changed refund payloads, invoice permissions, immutable invoice snapshots, and voided invoices. The actual Neon store was backed up and the pre-migration archive restored into an isolated PostgreSQL instance. The invoice migration was then applied to Neon and the local proxy health check passed. Public hosting, Resend delivery, and a real courier still require provider setup and validation.
+
+## COD coverage and reconciliation controls
+
+Both type checks and builds passed. All 15 migrations applied to disposable PostgreSQL. Backend tests passed 12/12, covering postal-code overrides and checkout revalidation, seller payout holds and releases, fee-adjusted profit, and signed CSV previews with duplicate, invalid, and unmatched rows. Frontend unit tests passed 3/3, and all 7 intended Edge workflows passed (7 non-applicable browser/project combinations skipped). Production rollout and the real courier's service area were not exercised.
+
 ## COD delivery recovery and reporting
 
 Both type checks and builds passed. All 14 migrations applied on disposable PostgreSQL. Backend tests passed 11/11, including uncertain label creation, confirmed voids, refusals and redelivery, one-time inspection-based restock, stale remittance revision rejection, and concurrent report reads. Frontend unit tests passed 3/3, and all seven intended Edge workflows passed (seven inapplicable combinations skipped). The previous Prisma errors did not recur in this browser run. Courier actions used a fixture; the live carrier adapter and hosted database were not exercised.

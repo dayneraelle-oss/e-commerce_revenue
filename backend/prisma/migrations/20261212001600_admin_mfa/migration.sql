@@ -1,0 +1,7 @@
+ALTER TABLE "Session" ADD COLUMN "mfaVerified" BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE "AdminMfa" (
+  "userId" UUID PRIMARY KEY REFERENCES "User"(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  "encryptedSecret" TEXT NOT NULL,
+  "lastCounter" INTEGER NOT NULL,
+  "recoveryHashes" TEXT[] NOT NULL
+);

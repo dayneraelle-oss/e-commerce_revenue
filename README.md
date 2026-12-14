@@ -53,7 +53,7 @@ npm run dev
 
 Open [the storefront](http://localhost:5173), [API health](http://localhost:4000/api/v1/health), or [development API docs](http://localhost:4000/api/v1/docs/). Both packages include `package-lock.json`. Use `npm install` only if intentionally regenerating a missing lockfile or updating dependencies.
 
-For an optional demo in a separate disposable database, set `SEED_DEMO=true` when seeding to add sample listings, transactions, and accounts. Keep demo seeding off for a real store. Cash on delivery is the only payment method.
+Cash on delivery is the only payment method. Leave `SEED_DEMO=false` for your store. Sample listings, transactions, and accounts are optional test fixtures: `SEED_DEMO=true` works only on local PostgreSQL outside production and should be used only with a disposable database.
 
 ## Access and workflows
 
@@ -66,6 +66,8 @@ For an optional demo in a separate disposable database, set `SEED_DEMO=true` whe
 | Super Admin | Admin access plus management of administrator roles. Bootstrap a separate trusted account with `SEED_ADMIN_ROLE=SUPER_ADMIN` when running the seed. |
 
 The **Notifications** menu shows recent order, payment and refund updates for customers, and new orders containing a seller's products for sellers. Read status is saved with the account.
+
+In **Seller Center → Business verification**, sellers can submit their registration details and upload supporting documents. Administrators claim applications from **Operations → More operations → Business verification**. Only the applicant and assigned reviewer can open the conversation and download its documents. Sellers receive a notification when the reviewer records a decision.
 
 In **Seller Center → My products**, each listing has controls to edit its details, upload or replace its photo, change its price in pesos, adjust stock, and publish or hide it. Hiding a product keeps its order history.
 
@@ -80,7 +82,7 @@ Staff can record shipment tracking or use a configured COD courier gateway. Cust
 - Order total = merchandise subtotal − coupon discount + shipping + tax. Customers review a server-calculated quote first; checkout rejects stale prices and unavailable stock. Proportional largest-remainder allocation reconciles line discounts to the centavo. `SHIPPING_FEE_CENTAVOS` defaults to `5000` (₱50). `TAX_RATE_BPS` defaults to `0`; it applies to discounted merchandise, excludes shipping, and rounds to the nearest centavo. Receipts are **not tax invoices**; the app does not assert Philippine tax compliance.
 - Sales and gross profit use the order cohort first paid during the selected range. Refunds belonging to that cohort reduce sales through the selected range end; only accepted resalable units reduce COGS. Gross profit = gross merchandise sales − discounts − merchandise refunds − recognized COGS. Shipping and tax are separate; tax is not revenue.
 - Reports show how many sold units lack verified historical costs and leave affected cost and profit figures blank until the costs are verified. Updating a product cost applies only to future checkouts.
-- Cash collections = captures − refunds occurring within the range on their actual event dates, which can differ from sales cohort totals. Operating profit estimate = gross profit + net shipping − recorded operating expenses. Shipping costs are not tracked separately. Average order value is original paid order total (including shipping and tax) divided by the paid-order count, rounded to the nearest centavo.
+- Cash collections = captures − refunds occurring within the range on their actual event dates, which can differ from sales cohort totals. Operating profit estimate = gross profit + net shipping − recorded operating expenses − withheld COD courier fees. Fees are recognized on the original remittance recording date. Average order value is original paid order total (including shipping and tax) divided by the paid-order count, rounded to the nearest centavo.
 - Local date ranges translate to half-open UTC intervals. Weekly buckets start on Monday. Unpaid and failed payments are excluded. Order breakdown uses placement date and current status; optional method and status filters do not change stock or expense figures. CSV and dashboard use the same server-side aggregation; CSV values are in centavos.
 
 Worked example: two ₱500 units at ₱300 cost each, ₱100 discount and ₱50 shipping result in ₱950 collected, ₱900 net merchandise revenue, ₱600 COGS and ₱300 gross profit. With ₱100 expenses, estimated operating profit is ₱250. A subsequent ₱450 merchandise refund with one accepted resalable unit leaves ₱450 net merchandise, ₱300 COGS, ₱150 gross profit and ₱500 net cash through both events.

@@ -1,16 +1,30 @@
 import {useState} from 'react';
-import {NavLink,Link,Outlet} from 'react-router-dom';
+import {Link,useSearchParams} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
 import {api,get,localDate,peso,queryString} from '../api/erd';
 import {Empty,ErrorMessage,Loading,Pagination} from '../components/erd-ui';
-import {Table} from './admin';
+import {Resource,Table} from './admin';
+import {useSession} from '../hooks/erd';
+import {amount,count,DateRange,day,Metric,monthStart,Panel,StatusMark} from '../components/dashboard-parts';
+import {Icon,type ShopIcon} from '../components/commerce-icons';
 
-export function SellerLayout(){return <div className="workspace"><aside><p className="eyebrow">Seller center</p><nav aria-label="Seller navigation"><NavLink to="/seller" end>Overview</NavLink><NavLink to="/seller/products">My products</NavLink><NavLink to="/seller/inventory">Inventory</NavLink><NavLink to="/seller/sales">Sales</NavLink><NavLink to="/seller/settlement">Settlement</NavLink></nav></aside><div className="workspace-body"><Outlet/></div></div>;}
 export function SellerHome(){
-  const metrics=useQuery({queryKey:['seller-summary'],queryFn:()=>get<{active:number;lowStock:number;paidUnits:number}>('/seller/summary')});
-  return <><h1>Seller dashboard</h1><p className="muted">Manage your listings, upload photos, and see how your products are selling.</p><ErrorMessage error={metrics.error} retry={()=>void metrics.refetch()}/>{metrics.isPending&&<Loading/>}{metrics.data&&<div className="grid kpis"><div className="card">Active listings<strong>{metrics.data.active}</strong></div><div className="card">Low-stock listings<strong>{metrics.data.lowStock}</strong></div><div className="card">Units in paid orders<strong>{metrics.data.paidUnits}</strong></div></div>}<div className="actions"><Link className="button primary" to="/seller/products">Manage products</Link><Link className="button" to="/seller/inventory">Adjust stock</Link><Link className="button" to="/seller/sales">View sales</Link></div></>;
+  const user=useSession().data?.user,[from,setFrom]=useState(monthStart),[to,setTo]=useState(day);
+  type Totals={orders:number;revenue:number;products:number;customers:number};
+  const metrics=useQuery({queryKey:['seller-dashboard',from,to],enabled:!!from&&!!to&&from<=to,queryFn:()=>get<{current:Totals;previous:Totals}>('/seller/dashboard'+queryString({from,to}))});
+  const m=metrics.data?.current,p=metrics.data?.previous;
+  const shortcuts:{to:string;label:string;icon:ShopIcon}[]=[{to:'/seller/products?edit=new',label:'Add New Product',icon:'box'},{to:'/seller/orders',label:'View Orders',icon:'orders'},{to:'/seller/sales',label:'View Sales Report',icon:'chart'},{to:'/seller/settlement',label:'Review Settlement',icon:'coins'}];
+  return <div className="se-seller-grid"><div className="se-column"><div className="se-page-head"><div><h1 aria-label={`Seller dashboard: Welcome, ${user?.name??'Seller'}`}>Welcome, {user?.name??'Seller'}!</h1><p>Manage your products and store performance.</p></div><DateRange {...{from,to,setFrom,setTo}}/></div><ErrorMessage error={metrics.error} retry={()=>void metrics.refetch()}/><div className="se-kpis"><Metric label="Total Orders" icon="cart" value={count(m?.orders)} current={m?.orders} previous={p?.orders}/><Metric label="Net Merchandise" icon="coins" value={amount(m?.revenue)} current={m?.revenue} previous={p?.revenue}/><Metric label="Total Products" icon="box" value={count(m?.products)} current={m?.products} previous={p?.products}/><Metric label="Total Customers" icon="users" value={count(m?.customers)} current={m?.customers} previous={p?.customers}/></div><Resource kind="products" embedded/></div>
+    <div className="se-column"><section className="se-panel se-profile-card"><div className="se-profile-cover"><Icon name="shop" size={44}/></div><h2>{user?.name??'Your store'}</h2><p className="muted">ShopEase Seller Center</p><span className="se-status delivered">Active</span><p/><Link to="/profile" className="button">Edit account profile</Link></section><Panel title="Quick Actions" className="se-quick">{shortcuts.map(s=><Link key={s.to} to={s.to}><Icon name={s.icon} size={17}/>{s.label}<Icon name="chevron" size={14}/></Link>)}</Panel></div></div>;
 }
 type Sale={id:string;name:string;sku:string;quantity:number;createdAt:string;netMerchandise:number;returnedUnits:number};
+export function SellerOrders(){
+  const [page,setPage]=useState(1),[search,setSearch]=useState('');
+  const [params,setParams]=useSearchParams(),order=params.get('order')??undefined;
+  type Row={id:string;status:string;deliveryIssue:string|null;createdAt:string;merchandise:number;items:{name:string;quantity:number}[]};
+  const path='/seller/orders'+queryString({page,search:search.trim(),order});const orders=useQuery({queryKey:['seller-orders',path],queryFn:()=>api<Row[]>(path)});
+  return <><h1>Orders for my products</h1><p className="muted">See fulfillment updates and merchandise totals for your own listings.</p>{order&&<button type="button" onClick={()=>{setParams({});setSearch('');setPage(1);}}>Show all orders</button>}<label>Find by product<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label><ErrorMessage error={orders.error}/>{orders.isPending&&<Loading/>}{orders.data&&<Table items={orders.data.data} rowKey={o=>o.id} columns={[{title:'Order',render:o=>`#${o.id.slice(0,8)}`},{title:'Products',render:o=>o.items.map(i=>`${i.quantity} × ${i.name}`).join(', ')},{title:'Status',render:o=><StatusMark status={o.deliveryIssue==='RETURNED'?'RETURNED':o.status}/>},{title:'Merchandise',render:o=>peso(o.merchandise)},{title:'Date',render:o=>localDate(o.createdAt)}]}/>}<Pagination page={page} setPage={setPage} meta={orders.data?.meta}/></>;
+}
 export function SellerSales(){
   const [page,setPage]=useState(1),[search,setSearch]=useState('');
   const path='/seller/sales'+queryString({page,search:search.trim()});

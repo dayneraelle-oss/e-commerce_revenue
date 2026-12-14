@@ -1,12 +1,13 @@
 import {useMutation} from '@tanstack/react-query';
 import {Link,useLocation,useNavigate} from 'react-router-dom';
 import {send} from '../api/erd';
-import {ErrorMessage} from '../components/erd-ui';
-import {useSessionUpdate} from '../hooks/erd';
+import {ErrorMessage,Loading} from '../components/erd-ui';
+import {useAuthProviders,useSessionUpdate} from '../hooks/erd';
 
 export function ForgotPassword(){
+  const providers=useAuthProviders();
   const action=useMutation({mutationFn:(email:string)=>send('/auth/forgot-password','POST',{email})});
-  return <section className="card narrow"><h1>Forgot password?</h1>{action.isSuccess?<p role="status">If an active account uses that email, we'll send a reset link. Check your inbox and spam folder.</p>:<form onSubmit={event=>{event.preventDefault();action.mutate(String(new FormData(event.currentTarget).get('email')));}}><label>Email<input name="email" type="email" autoComplete="email" maxLength={254} required/></label><ErrorMessage error={action.error}/><button className="primary" disabled={action.isPending}>Send reset link</button></form>}<p><Link to="/login">Back to sign in</Link></p></section>;
+  return <section className="card narrow"><h1>Forgot password?</h1>{action.isSuccess?<p role="status">If an active account uses that email, we'll send a reset link. Check your inbox and spam folder.</p>:providers.isPending?<Loading/>:providers.error?<ErrorMessage error={providers.error} retry={()=>void providers.refetch()}/>:providers.data?.passwordRecovery===false?<p role="status">This store hasn’t set up password reset emails. If you signed up with Google, use Google to sign in. Otherwise, contact the store operator for help.</p>:<form onSubmit={event=>{event.preventDefault();action.mutate(String(new FormData(event.currentTarget).get('email')));}}><label>Email<input name="email" type="email" autoComplete="email" maxLength={254} required/></label><ErrorMessage error={action.error}/><button className="primary" disabled={action.isPending}>{action.isPending?'Sending…':'Send reset link'}</button></form>}<p><Link to="/login">Back to sign in</Link></p></section>;
 }
 
 export function ResetPassword(){

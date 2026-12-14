@@ -5,6 +5,7 @@ import {audit, conflict, db, demoEnabled, id, method, missing, money, orderInclu
 import {sessionSecret} from '../middleware/auth';
 import {cardEnabled} from './provider-config';
 import {executeStripeRefund,verifyStripeRefund} from './stripe';
+import {notifyOrder} from './order-notifications';
 
 const settings=()=>({shipping:z.coerce.number().int().min(0).max(10000000).parse(process.env.SHIPPING_FEE_CENTAVOS??5000),taxBps:z.coerce.number().int().min(0).max(10000).parse(process.env.TAX_RATE_BPS??0)});
 const commission=()=>z.coerce.number().int().min(0).max(10000).parse(process.env.SELLER_COMMISSION_BPS??0);
@@ -99,8 +100,7 @@ export async function checkout(customerId:string,key:string,input:CheckoutInput,
     }
     if(cart.id) await tx.cartItem.deleteMany({where:{cartId:cart.id}});
     await audit(tx,manual?.operatorId??customerId,manual?'SALE_RECORDED':'CHECKOUT','Order',order.id);
-    const sellerIds=[...new Set(cart.items.flatMap(({product})=>product.sellerId?[product.sellerId]:[]))];
-    await tx.notification.createMany({data:[{userId:customerId,orderId:order.id,title:'Order placed'},...sellerIds.map(userId=>({userId,orderId:order.id,title:'New order for your products',forSeller:true}))]});
+    await notifyOrder(tx,order.id,{customer:'Order placed',seller:'New order for your products',operations:'New COD order placed'});
     return {order,created:true};
   }); } catch(e){
     if(e instanceof Prisma.PrismaClientKnownRequestError && e.code==='P2002'){
@@ -130,7 +130,7 @@ export async function transitionIn(tx:Prisma.TransactionClient,orderId:string,wh
     else if(status==='SHIPPED' && order.payments.some(p=>p.method!=='COD' && !p.paidAt)) conflict('Online payment must be completed before shipping');
     const updated=await tx.order.update({where:{id:orderId},data:{status,...(status==='CANCELLED'?{reservationExpiresAt:null}:{})},include:orderInclude});
     await audit(tx,who,'STATUS_CHANGED','Order',orderId,{from:order.status,to:status});
-    await tx.notification.create({data:{userId:order.customerId,orderId,title:`Order ${status.toLowerCase()}`}});
+    await notifyOrder(tx,orderId,{customer:`Order ${status.toLowerCase()}`,seller:`Order ${status.toLowerCase()}`,...(status==='DELIVERED'?{operations:'Order delivered — confirm COD collection'}:status==='CANCELLED'&&customerOnly?{operations:'Customer cancelled an order'}:{})});
     return updated;
 }
 export async function capture(orderId:string,who:string,paymentMethod:'COD'|'DEMO_ONLINE',outcome:'success'|'failure'='success'){
@@ -150,14 +150,14 @@ export async function capture(orderId:string,who:string,paymentMethod:'COD'|'DEM
     }
     const paid=await tx.payment.update({where:{id:payment.id},data:{status:'PAID',paidAt:new Date(),reference:`${paymentMethod}-${payment.id}`,attempt:{increment:1}}});
     await audit(tx,who,'PAYMENT_CAPTURED','Payment',paid.id,{method:paymentMethod});
-    await tx.notification.create({data:{userId:order.customerId,orderId,title:'Payment confirmed'}});
+    await notifyOrder(tx,orderId,{customer:'Payment confirmed',seller:'COD payment confirmed',operations:'COD collected — remittance pending'});
     return paid;
   });
 }
 type Receipt={id:string;paymentIntent:string;amount:number;createdAt:Date};
 const refundDraft=z.object({requestKey:checkoutKey,actorId:id,input:refundBody});
 export async function refund(paymentId:string,who:string,input:z.infer<typeof refundBody>,providerReceipt?:Receipt,requestKey?:string){
-  const stableBody={...input,providerRefundId:undefined};
+  const stableBody={...input,providerRefundId:undefined,lines:[...input.lines].sort((a,b)=>a.orderItemId.localeCompare(b.orderItemId))};
   const payoutKey=requestKey?`erd-refund-${createHash('sha256').update(JSON.stringify([paymentId,requestKey])).digest('hex')}`:undefined;
   const reservation=payoutKey?`${payoutKey}:${createHash('sha256').update(JSON.stringify(stableBody)).digest('hex')}`:undefined;
   const settle=(receipt?:Receipt)=>serial(async tx=>{
@@ -211,7 +211,7 @@ export async function refund(paymentId:string,who:string,input:z.infer<typeof re
     const result=await tx.refund.create({data:{paymentId,amount,merchandise,shipping:input.shipping,tax:input.tax,reason:input.reason,returnRequestId:input.returnRequestId,providerRefundId:receipt?.id,payoutKey:reservation,refundedAt:receipt?.createdAt,lines:{create:input.lines}} ,include:{lines:true}});
     await tx.payment.update({where:{id:paymentId},data:{status:amount+sum('amount')===payment.amount?'REFUNDED':amount+sum('amount')>0?'PARTIALLY_REFUNDED':'PAID',pendingRefundKey:null,pendingRefundAt:null,pendingRefundDraft:Prisma.DbNull,pendingProviderRefundId:null}});
     await audit(tx,who,'REFUND_APPROVED','Refund',result.id,{amount,physicalReturnAccepted:restored});
-    await tx.notification.create({data:{userId:payment.order.customerId,orderId:payment.orderId,title:amount?'Refund recorded':'Return recorded'}});
+    await notifyOrder(tx,payment.orderId,{customer:amount?'Refund recorded':'Return recorded'});
     return {data:result} as const;
   });
   const initial=await settle(providerReceipt);

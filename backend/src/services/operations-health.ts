@@ -1,5 +1,6 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {db} from '../core';
+import {emailConfigured} from './email';
 
 export function monitorAuthorized(header:string|undefined){
   const token=process.env.OPERATIONS_MONITOR_TOKEN;
@@ -10,7 +11,7 @@ export function monitorAuthorized(header:string|undefined){
 export async function operationsHealth(){
   const hours=(n:number)=>new Date(Date.now()-n*3_600_000);
   const channels:string[]=[];
-  if(process.env.RESEND_API_KEY&&process.env.ORDER_EMAIL_FROM)channels.push('EMAIL');
+  if(emailConfigured('order'))channels.push('EMAIL');
   if(process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN&&process.env.TWILIO_FROM)channels.push('SMS');
   const [unpaidDelivered,overdueRemittances,deliveryFailures,courierExceptions,staleCourierUpdates]=await Promise.all([
     db.payment.count({where:{method:'COD',paidAt:null,order:{status:'DELIVERED',updatedAt:{lt:hours(24)}}}}),

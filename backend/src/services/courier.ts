@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {audit,conflict,db,id,missing,Problem,serial,text} from '../core';
 import {transitionIn} from './commerce';
+import {notifyOrder} from './order-notifications';
 
 const shipment=z.object({id:text,carrier:text.max(80),trackingNumber:text.max(120),labelUrl:z.string().url().refine(url=>new URL(url).protocol==='https:'&&!new URL(url).username&&!new URL(url).password).nullish(),status:z.enum(['LABEL_CREATED','IN_TRANSIT','DELIVERED','EXCEPTION','FAILED','REFUSED','RETURNING','RETURNED','VOIDED'])});
 function config(){
@@ -16,6 +17,11 @@ async function gateway(path:string,body?:{orderId:string;[k:string]:unknown},ope
     if(result.ok)return shipment.parse(await result.json());
   }catch{}
   throw new Problem(502,'COURIER_GATEWAY','The courier did not confirm the shipment');
+}
+export async function checkCourierShipment(shipmentId:string){
+  const result=await gateway(`/shipments/${encodeURIComponent(shipmentId)}`);
+  if(result.id!==shipmentId)conflict('The courier returned a different shipment');
+  return {carrier:result.carrier,status:result.status};
 }
 export async function labelShipment(orderId:string,operator:string){
   if(!config())throw new Problem(503,'COURIER_DISABLED','Configure the COD courier gateway first');
@@ -53,7 +59,7 @@ export async function syncShipment(orderId:string,operator?:string){
     current=await tx.order.update({where:{id:orderId},data:{courierStatus:result.status,courierCheckedAt:new Date(),deliveryIssue:nextIssue}});
     if(nextIssue&&nextIssue!==o.deliveryIssue){
       await audit(tx,operator??o.customerId,'COURIER_DELIVERY_EXCEPTION','Order',orderId,{issue:nextIssue});
-      await tx.notification.create({data:{userId:o.customerId,orderId,title:'Delivery needs attention'}});
+      await notifyOrder(tx,orderId,{customer:'Delivery needs attention',seller:'Delivery needs attention',operations:'Courier reported a delivery exception'});
     }
     if(nextIssue)return;
     if(current.status==='PROCESSING'&&['IN_TRANSIT','DELIVERED'].includes(result.status))current=await transitionIn(tx,orderId,operator??o.customerId,'SHIPPED',false,true);
@@ -103,7 +109,7 @@ export async function manageShipment(orderId:string,operator:string,input:z.infe
     }else await tx.order.update({where:{id:orderId},data:input.action==='ISSUE'?{deliveryIssue:input.issue}:{deliveryIssue:null,deliveryAttempt:{increment:1},courierStatus:remote?.status,courierCheckedAt:new Date()}});
     const title=input.action==='RECEIVE'?'Undelivered parcel received; order closed':input.action==='RETRY'?'Delivery retry arranged':'Delivery needs attention';
     await audit(tx,operator,`SHIPMENT_${input.action}`,'Order',orderId,input);
-    await tx.notification.create({data:{userId:o.customerId,orderId,title}});
+    await notifyOrder(tx,orderId,{customer:title,seller:title,operations:title});
     return tx.order.findUniqueOrThrow({where:{id:orderId}});
   });
 }

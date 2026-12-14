@@ -10,13 +10,19 @@ async function account(email:string,password:string,name:string,role:Role){
   return user;
 }
 async function seed(){
+  const demo=process.env.SEED_DEMO==='true';
+  if(demo){
+    const host=new URL(process.env.DATABASE_URL??'postgresql://invalid').hostname;
+    if(process.env.NODE_ENV==='production'||!['localhost','127.0.0.1','[::1]'].includes(host)){
+      throw new Error('Sample data can only be seeded on a disposable local PostgreSQL database in a non-production environment');
+    }
+  }
   const email=process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase(),password=process.env.SEED_ADMIN_PASSWORD;
   if(!email || !password) throw new Error('Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD before seeding');
-  if(process.env.NODE_ENV==='production' && process.env.SEED_DEMO==='true') throw new Error('Demo seeding is prohibited in production');
   const bootstrapRole=process.env.SEED_ADMIN_ROLE??'ADMIN';
   if(bootstrapRole!=='ADMIN'&&bootstrapRole!=='SUPER_ADMIN') throw new Error('SEED_ADMIN_ROLE must be ADMIN or SUPER_ADMIN');
   const admin=await account(email,password,'Store administrator',bootstrapRole);
-  if(process.env.SEED_DEMO!=='true'){console.log('Administrator ready; demo seeding disabled.');return;}
+  if(!demo){console.log('Administrator ready; sample data seeding disabled.');return;}
   const demoPassword='Local-demo-only-123!';
   await account('staff@example.test',demoPassword,'Demo Staff','STAFF');
   const customer=await account('customer@example.test',demoPassword,'Demo Customer','CUSTOMER');

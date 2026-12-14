@@ -1,4 +1,5 @@
 import {db} from '../core';
+import {emailConfigured,sendStoreEmail} from './email';
 
 const MAX_ATTEMPTS=6;
 function mobile(value:unknown){
@@ -8,7 +9,7 @@ function mobile(value:unknown){
 }
 export async function deliverOrderUpdates(){
   const channels:string[]=[];
-  if(process.env.RESEND_API_KEY&&process.env.ORDER_EMAIL_FROM)channels.push('EMAIL');
+  if(emailConfigured('order'))channels.push('EMAIL');
   if(process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN&&process.env.TWILIO_FROM)channels.push('SMS');
   if(!channels.length)return;
   const jobs=await db.notificationDelivery.findMany({where:{channel:{in:channels},sentAt:null,attempts:{lt:MAX_ATTEMPTS},nextAttemptAt:{lte:new Date()}},include:{notification:{include:{user:{select:{email:true,active:true,orderSmsOptIn:true}},order:{select:{address:true}}}}},take:12,orderBy:{nextAttemptAt:'asc'}});
@@ -17,11 +18,15 @@ export async function deliverOrderUpdates(){
     const claim=await db.notificationDelivery.updateMany({where:{...where,attempts:job.attempts,sentAt:null,nextAttemptAt:{lte:new Date()}},data:{attempts:{increment:1},nextAttemptAt:new Date(Date.now()+2**job.attempts*5*60_000)}});
     if(!claim.count)continue;
     const n=job.notification;
+    if(!n.orderId||!n.order)continue;
     const message=`${n.title} · Order ${n.orderId.slice(0,8)}. Sign in to view your order.`;
     try{
       if(n.user.active){
         let response:Response|undefined;
-        if(job.channel==='EMAIL')response=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(8000),redirect:'error',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':`erd-order-${n.id}`},body:JSON.stringify({from:process.env.ORDER_EMAIL_FROM,to:[n.user.email],subject:n.title,text:message})});
+        if(job.channel==='EMAIL'){
+          const link=new URL(`/orders/${n.orderId}`,process.env.FRONTEND_ORIGIN??'http://localhost:5173');
+          await sendStoreEmail('order',n.user.email,n.title,`${message}\n\nView your order: ${link.href}`,`erd-order-${n.id}`);
+        }
         else if(n.user.orderSmsOptIn){
           const address=n.order.address as {phone?:unknown}|null;
           const to=mobile(address?.phone),sid=process.env.TWILIO_ACCOUNT_SID??'';

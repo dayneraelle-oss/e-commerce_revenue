@@ -7,7 +7,7 @@ import {rateLimit} from 'express-rate-limit';
 import {Prisma} from '@prisma/client';
 import {ZodError} from 'zod';
 import {db,Problem} from './core';
-import {auth,guard,loadSession,protect,sessionSecret} from './middleware/auth';
+import {auth,guard,loadSession,protect,protectStaffOperations,sessionSecret} from './middleware/auth';
 import {admin} from './routes/admin';
 import {shop} from './routes/shop';
 import {reportRoutes} from './routes/reports';
@@ -15,6 +15,7 @@ import {openapi} from './openapi';
 import {validatePricing} from './services/commerce';
 import {seller} from './routes/seller';
 import {notifications} from './routes/notifications';
+import {verifications} from './routes/verifications';
 import {monitorAuthorized,operationsHealth} from './services/operations-health';
 
 export function createApp(){
@@ -41,10 +42,13 @@ export function createApp(){
   }
   api.use(rateLimit({windowMs:60_000,limit:300,standardHeaders:'draft-8',legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:{code:'RATE_LIMIT',message:'Too many requests. Try again later.'}})}),loadSession,protect(origin));
   api.use('/auth',auth);
+  api.use('/admin',protectStaffOperations);
+  api.use('/verifications',protectStaffOperations);
   api.use('/admin/reports',guard('ADMIN'),reportRoutes);
   api.use('/admin',admin);
   api.use('/seller',seller);
   api.use('/notifications',notifications);
+  api.use('/verifications',verifications);
   api.use(shop);
   app.use((_req,_res,next)=>next(new Problem(404,'NOT_FOUND','Resource not found')));
   const errors:express.ErrorRequestHandler=(e,req,res,_next)=>{

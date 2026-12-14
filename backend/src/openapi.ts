@@ -47,8 +47,9 @@ function add(verb:string,path:string,summary:string,data:unknown,options:{access
 }
 const nil={type:'object',nullable:true,example:null};
 add('get','/health','Check database health',object({status:string}));
-add('post','/auth/login','Sign in',ref('Session'),{body:object({email:string,password:string})});
-add('get','/auth/providers','List available sign-in providers',object({google:boolean}));
+ add('post','/auth/register','Create a customer or seller account and start a session',ref('Session'),{body:object({name:string,email:string,password:string,role:enumOf('CUSTOMER','SELLER')},['name','email','password']),created:true});
+ add('post','/auth/login','Sign in',ref('Session'),{body:object({email:string,password:string})});
+ add('get','/auth/providers','List configured authentication, email and courier services',object({google:boolean,passwordRecovery:boolean,orderEmail:boolean,courier:boolean}));
 add('post','/auth/google','Sign in with Google; role applies only to a new account',ref('Session'),{body:object({idToken:string,role:enumOf('CUSTOMER','SELLER')},['idToken'])});
 add('post','/auth/link-google','Connect a matching Google account',nil,{access:'Signed in',body:object({idToken:string})});
 add('post','/auth/forgot-password','Request a password reset email',nil,{body:object({email:string})});

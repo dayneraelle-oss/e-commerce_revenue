@@ -21,11 +21,34 @@ shop.get('/products',async(req,res)=>{
   const [data,total]=await db.$transaction([db.product.findMany({where,orderBy:[orderBy,{id:'asc'}],select:publicProduct,...paging(q)}),db.product.count({where})]);
   res.json({data,meta:meta(q,total)});
 });
+shop.get('/highlights',async(_req,res)=>{
+  const ranking=await db.$queryRaw<{id:string;units:bigint}[]>`SELECT i."productId" AS id, SUM(i.quantity)::bigint AS units FROM "OrderItem" i JOIN "Product" p ON p.id=i."productId" JOIN "Category" c ON c.id=p."categoryId" WHERE p.active AND c.active AND EXISTS (SELECT 1 FROM "Payment" pa WHERE pa."orderId"=i."orderId" AND pa.method='COD' AND pa."paidAt" IS NOT NULL) GROUP BY i."productId" ORDER BY units DESC,id LIMIT 7`;
+  const products=await db.product.findMany({where:{id:{in:ranking.map(r=>r.id)},active:true,category:{active:true}},select:publicProduct});
+  res.json({data:ranking.flatMap(r=>{const p=products.find(p=>p.id===r.id);return p?[{...p,units:Number(r.units)}]:[];})});
+});
 shop.get('/products/:id',async(req,res)=>{
   const data=await db.product.findFirst({where:{id:param(req),active:true,category:{active:true}},select:publicProduct});
   if(!data) missing(); res.json({data});
 });
-shop.use(['/cart','/checkout','/orders','/addresses'],guard('CUSTOMER'));
+shop.use(['/cart','/checkout','/orders','/addresses','/saved-products'],guard('CUSTOMER'));
+shop.get('/saved-products',async(req,res)=>{
+  const data=await db.savedProduct.findMany({where:{userId:actor(req),product:{active:true,category:{active:true}}},orderBy:[{createdAt:'desc'},{productId:'asc'}],select:{product:{select:publicProduct}}});
+  res.json({data:data.map(row=>row.product)});
+});
+shop.put('/saved-products/:id',async(req,res)=>{
+  const userId=actor(req),productId=param(req);
+  await serial(async tx=>{
+    if(!await tx.product.findFirst({where:{id:productId,active:true,category:{active:true}},select:{id:true}})) missing();
+    if(await tx.savedProduct.findUnique({where:{userId_productId:{userId,productId}}}))return;
+    if(await tx.savedProduct.count({where:{userId}})>=100)conflict('You can save up to 100 products.');
+    await tx.savedProduct.createMany({data:{userId,productId},skipDuplicates:true});
+  });
+  res.json({data:null});
+});
+shop.delete('/saved-products/:id',async(req,res)=>{
+  await db.savedProduct.deleteMany({where:{userId:actor(req),productId:param(req)}});
+  res.json({data:null});
+});
 shop.get('/addresses',async(req,res)=>res.json({data:await db.address.findMany({where:{userId:actor(req)},orderBy:{createdAt:'asc'}})}));
 shop.post('/addresses',async(req,res)=>{
   const details=address.parse(req.body),userId=actor(req);
@@ -80,6 +103,20 @@ shop.post('/checkout',async(req,res)=>{
   const result=await checkout(actor(req),checkoutKey.parse(req.get('idempotency-key')),input,quoteToken);
   res.status(result.created?201:200).json({data:customerOrder(result.order)});
 });
+shop.get('/orders/spending',async(req,res)=>{
+  const customer=actor(req);
+  const rows=await db.$queryRaw<{day:string;amount:bigint}[]>`
+    WITH entries AS (
+      SELECT p."paidAt" AS happened,p.amount::bigint AS amount FROM "Payment" p JOIN "Order" o ON o.id=p."orderId" WHERE o."customerId"=${customer}::uuid AND p.method='COD' AND p."paidAt" IS NOT NULL
+      UNION ALL
+      SELECT r."refundedAt",-r.amount::bigint FROM "Refund" r JOIN "Payment" p ON p.id=r."paymentId" JOIN "Order" o ON o.id=p."orderId" WHERE o."customerId"=${customer}::uuid AND p.method='COD' AND p."paidAt" IS NOT NULL
+    ) SELECT (happened+interval '8 hours')::date::text AS day,SUM(amount)::bigint AS amount FROM entries
+    WHERE happened>=date_trunc('month',timezone('UTC',now())+interval '8 hours')-interval '1 month 8 hours'
+    GROUP BY day ORDER BY day`;
+  const month=new Date(Date.now()+28800000).toISOString().slice(0,7);
+  const current=rows.filter(r=>r.day.startsWith(month)),previous=rows.filter(r=>r.day<`${month}-01`);
+  res.json({data:{total:current.reduce((sum,r)=>sum+Number(r.amount),0),previous:previous.reduce((sum,r)=>sum+Number(r.amount),0),series:current.map(r=>({period:r.day,value:Number(r.amount)}))}});
+});
 shop.get('/orders',async(req,res)=>{
   const q=page.extend({status:status.optional()}).parse(req.query);
   const where={customerId:actor(req),status:q.status};
@@ -89,6 +126,14 @@ shop.get('/orders',async(req,res)=>{
 shop.get('/orders/:id',async(req,res)=>{
   const data=await db.order.findFirst({where:{id:param(req),customerId:actor(req)},include:orderInclude});
   if(!data) missing(); res.json({data:customerOrder(data)});
+});
+shop.get('/orders/:id/invoice',async(req,res)=>{
+  const order=await db.order.findFirst({where:{id:param(req),customerId:actor(req)},select:{salesInvoice:{select:{id:true,orderId:true,number:true,issuedAt:true,voidedAt:true,snapshot:true}}}});
+  if(!order)missing();
+  const invoice=order.salesInvoice;
+  if(!invoice){res.json({data:null});return;}
+  const {request,...snapshot}=invoice.snapshot as Record<string,unknown>;
+  res.json({data:{...invoice,snapshot}});
 });
 shop.post('/orders/:id/cancel',async(req,res)=>res.json({data:customerOrder(await transition(param(req),actor(req),'CANCELLED',true))}));
 shop.post('/orders/:id/returns',async(req,res)=>res.status(201).json({data:await requestReturn(actor(req),param(req),returnInput.parse(req.body))}));

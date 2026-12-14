@@ -2,3 +2,10 @@
 .auth-card .google-entry p:last-child{margin-bottom:0}
 .auth-card .store-auth{margin-top:1rem}
 .auth-card .auth-links{display:flex;flex-wrap:wrap;gap:.55rem 1rem;margin:1rem 0 0}
+.auth-card .auth-password{display:grid;gap:.3rem}
+.auth-card .auth-password-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem}
+.auth-card .auth-password-row input{width:100%;min-width:0}
+.auth-card .auth-password-row button{white-space:nowrap;font-size:.9em}
+.access-notice .actions{margin-top:1.25rem}
+.access-notice p{overflow-wrap:anywhere}
+@media(max-width:360px){.auth-card .auth-password-row{grid-template-columns:1fr}.auth-card .auth-password-row button{justify-self:start}}

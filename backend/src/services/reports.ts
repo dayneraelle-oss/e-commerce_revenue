@@ -54,7 +54,7 @@ export async function reports(q:Filters){
     const summary=blank(), trend=new Map<string,ReturnType<typeof blank>>();
     const period=(d:Date)=>{const key=bucket(d,q.grouping);let row=trend.get(key);if(!row){row=blank();trend.set(key,row);}return row;};
     const each=(d:Date, fn:(row:ReturnType<typeof blank>)=>void)=>{fn(summary);fn(period(d));};
-    const products=new Map<string,{name:string;sku:string;units:number;netMerchandiseRevenue:number;cogs:number;unknownCostUnits:number}>();
+    const products=new Map<string,{productId:string;name:string;sku:string;units:number;netMerchandiseRevenue:number;cogs:number;unknownCostUnits:number}>();
     const categories=new Map<string,{name:string;units:number;netMerchandiseRevenue:number;cogs:number;unknownCostUnits:number}>();
     for(const order of cohort){
       const paid=order.payments[0]?.paidAt;
@@ -67,7 +67,7 @@ export async function reports(q:Filters){
         const gross=item.quantity*item.unitPrice,cost=(item.quantity-returned)*item.unitCost;
         const unknown=item.unitCostKnown?0:item.quantity-returned;
         each(paid,s=>{s.grossSales+=gross;s.discounts+=item.discount;s.refundedMerchandise+=refunded;s.cogs+=cost;s.unknownCostUnits+=unknown;});
-        const product=products.get(item.productId)??{name:item.name,sku:item.sku,units:0,netMerchandiseRevenue:0,cogs:0,unknownCostUnits:0};products.set(item.productId,product);
+        const product=products.get(item.productId)??{productId:item.productId,name:item.name,sku:item.sku,units:0,netMerchandiseRevenue:0,cogs:0,unknownCostUnits:0};products.set(item.productId,product);
         const category=categories.get(item.categoryName)??{name:item.categoryName,units:0,netMerchandiseRevenue:0,cogs:0,unknownCostUnits:0};categories.set(item.categoryName,category);
         for(const row of [product,category]){row.units+=item.quantity-returned;row.netMerchandiseRevenue+=gross-item.discount-refunded;row.cogs+=cost;row.unknownCostUnits+=unknown;}
       }

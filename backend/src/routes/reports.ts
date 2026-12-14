@@ -1,6 +1,6 @@
 import {Router} from 'express';
 import {z} from 'zod';
-import {csv,filters,previousPeriod,reports} from '../services/reports';
+import {csv,filters,previousPeriod,reports,windowFor} from '../services/reports';
 import {db} from '../core';
 export const reportRoutes=Router();
 const names=['summary','revenue','products','categories','payments','expenses','orders'] as const;
@@ -20,6 +20,17 @@ reportRoutes.get('/comparison',async(req,res)=>{
 reportRoutes.get('/overview',async(req,res)=>{
   const q=filters.parse(req.query);
   res.json({data:await reports(q)});
+});
+reportRoutes.get('/dashboard',async(req,res)=>{
+  const q=filters.parse(req.query),prior=previousPeriod(q),range=windowFor(q);
+  const customerCount=async(d:ReturnType<typeof windowFor>)=>{
+    const [r]=await db.$queryRaw<{count:bigint}[]>`SELECT COUNT(DISTINCT "customerId")::bigint AS count FROM "Order" WHERE "createdAt">=${d.gte} AND "createdAt"<${d.lt}`;
+    return Number(r.count);
+  };
+  const [current,previous,customers,previousCustomers,recent]=await Promise.all([reports(q),reports(prior),customerCount(range),customerCount(windowFor(prior)),db.order.findMany({where:{createdAt:range},take:5,orderBy:[{createdAt:'desc'},{id:'desc'}],select:{id:true,total:true,createdAt:true,status:true,deliveryIssue:true,customer:{select:{name:true}}}})]);
+  const top=current.products.slice(0,5);
+  const products=await db.product.findMany({where:{id:{in:top.map(p=>p.productId)}},select:{id:true,imageUrl:true,photo:{select:{id:true,updatedAt:true}}}});
+  res.json({data:{current,previous,customers,previousCustomers,recent,top:top.map(row=>({...row,product:products.find(p=>p.id===row.productId)}))}});
 });
 reportRoutes.get('/export',async(req,res)=>{
   const q=filters.parse(req.query);const type=z.enum(names).default('summary').parse(req.query.report);

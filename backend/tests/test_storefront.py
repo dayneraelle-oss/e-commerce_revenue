@@ -1,9 +1,10 @@
 import os
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from storefront.main import app
+from storefront.main import MIGRATIONS, app
 
 
 @unittest.skipUnless(os.getenv("ERD_STOREFRONT_TESTS") == "1", "requires a migrated, demo-seeded storefront database")
@@ -32,6 +33,12 @@ class StorefrontTests(unittest.TestCase):
         bad_query = self.client.get("/api/v1/products?limit=0")
         self.assertEqual(bad_query.status_code, 422)
         self.assertEqual(bad_query.json()["error"]["fields"][0]["field"], "limit")
+
+    def test_health_rejects_database_missing_an_expected_migration(self):
+        with patch("storefront.main.MIGRATIONS", MIGRATIONS | {"not_applied_test_migration"}):
+            health = self.client.get("/api/v1/health")
+        self.assertEqual(health.status_code, 503)
+        self.assertEqual(health.json()["error"]["code"], "SCHEMA_NOT_READY")
 
     def test_proxied_checkout_still_requires_origin_and_authentication(self):
         checkout = self.client.post("/api/v1/checkout", json={})

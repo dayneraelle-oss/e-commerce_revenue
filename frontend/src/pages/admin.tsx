@@ -1,6 +1,7 @@
 import {useEffect,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {Link} from 'react-router-dom';
+import {Link,useLocation} from 'react-router-dom';
+import {Icon} from '../components/commerce-icons';
 import {api,get,send,queryString,peso,localDate,displayMethod,uploadPhoto,productPhotoUrl,isAdminRole,type Category,type Product,type Order,type Payment,type User,type ReturnRequest} from '../api/erd';
 import {useAction,useSession} from '../hooks/erd';
 import {Confirm,Dialog,Empty,ErrorMessage,Loading,Pagination,statuses} from '../components/erd-ui';
@@ -14,7 +15,8 @@ export function Table<T>({items,columns,rowKey}:{items:T[];columns:Column<NoInfe
 }
 type Option={value:string;label:string};
 function useGrid<T>(path:string){
-  const [page,setPage]=useState(1),[search,setSearch]=useState(''),[filter,setFilter]=useState<Record<string,string>>({});
+  const {search:locationSearch}=useLocation();const [page,setPage]=useState(1),[search,setSearch]=useState(()=>new URLSearchParams(locationSearch).get('search')??''),[filter,setFilter]=useState<Record<string,string>>({});
+  useEffect(()=>{setSearch(new URLSearchParams(locationSearch).get('search')??'');setPage(1);},[locationSearch]);
   const url=path+queryString({page,search:search.trim(),...filter});const query=useQuery({queryKey:['grid',url],queryFn:()=>api<T[]>(url)});
   return {query,page,setPage,search,setSearch:(v:string)=>{setSearch(v);setPage(1);},filter,setFilter:(key:string,value:string)=>{setFilter(old=>({...old,[key]:value}));setPage(1);}};
 }
@@ -28,16 +30,17 @@ const activeFilter={key:'active',label:'Visibility',options:[{value:'true',label
 const dateInput=(v:unknown)=>typeof v==='string'?new Date(new Date(v).getTime()+28_800_000).toISOString().slice(0,16):'';
 const photoTypes='image/jpeg,image/png,image/webp';
 const checkPhoto=(file:File|null)=>file&&(!photoTypes.split(',').includes(file.type)||!file.size||file.size>4*1024*1024)?new Error('Choose a JPEG, PNG or WebP photo up to 4 MB.'):null;
-function EditForm({title,form,row,path,close,allowPhoto=false}:{title:string;form:Field[];row?:Row;path:string;close:()=>void;allowPhoto?:boolean}){
+function EditFrame({inline,title,close,children}:{inline?:boolean;title:string;close:()=>void;children:ReactNode}){return inline?<section className="se-panel se-product-editor"><div className="se-panel-head"><h2>{title}</h2><button type="button" aria-label="Close product editor" onClick={close}>×</button></div>{children}</section>:<Dialog title={title} close={close}>{children}</Dialog>;}
+function EditForm({title,form,row,path,close,allowPhoto=false,inline=false}:{title:string;form:Field[];row?:Row;path:string;close:()=>void;allowPhoto?:boolean;inline?:boolean}){
   const action=useAction((body:Record<string,unknown>)=>send<Row>(row?`${path}/${row.id}`:path,row?'PATCH':'POST',body));
   const photo=useAction(({id,file}:{id:string;file:File})=>uploadPhoto(id,file));
   const [file,setFile]=useState<File|null>(null),[savedId,setSavedId]=useState<string|null>(null),[fileError,setFileError]=useState<Error|null>(null);
   const pending=action.isPending||photo.isPending;
   const picker=<label>Product photo (optional)<input name="productPhoto" type="file" accept={photoTypes} disabled={pending} onChange={e=>{const selected=e.target.files?.[0]??null;const error=checkPhoto(selected);setFileError(error);setFile(error?null:selected);photo.reset();}}/></label>;
-  if(savedId) return <Dialog title={title} close={pending?()=>{}:close}><p role="status">Product details saved. {pending?'Uploading photo…':'You can retry the photo upload or close this form.'}</p>{!pending&&picker}<ErrorMessage error={fileError??photo.error}/><div className="actions"><button type="button" className="primary" disabled={pending||!file||!!fileError} onClick={()=>{if(file)photo.mutate({id:savedId,file},{onSuccess:close});}}>Retry photo upload</button><button type="button" disabled={pending} onClick={close}>Done</button></div></Dialog>;
-  return <Dialog title={title} close={pending?()=>{}:close}><form onSubmit={e=>{e.preventDefault();if(pending||fileError)return;const values=fields(e);const body=Object.fromEntries(form.map(f=>{const value=values[f.name];return [f.name,f.kind==='check'?value==='on':f.kind==='number'?value===''?null:f.pesos?Math.round(Number(value)*100):Number(value):f.kind==='date'?new Date(`${value}:00+08:00`).toISOString():f.kind==='url'?value||null:value];}));action.mutate(body,{onSuccess:saved=>{if(!file){close();return;}setSavedId(saved.id);photo.mutate({id:saved.id,file},{onSuccess:close});}});}}>{form.map(f=>{
+  if(savedId) return <EditFrame inline={inline} title={title} close={pending?()=>{}:close}><p role="status">Product details saved. {pending?'Uploading photo…':'You can retry the photo upload or close this form.'}</p>{!pending&&picker}<ErrorMessage error={fileError??photo.error}/><div className="actions"><button type="button" className="primary" disabled={pending||!file||!!fileError} onClick={()=>{if(file)photo.mutate({id:savedId,file},{onSuccess:close});}}>Retry photo upload</button><button type="button" disabled={pending} onClick={close}>Done</button></div></EditFrame>;
+  return <EditFrame inline={inline} title={title} close={pending?()=>{}:close}><form onSubmit={e=>{e.preventDefault();if(pending||fileError)return;const values=fields(e);const body=Object.fromEntries(form.map(f=>{const value=values[f.name];return [f.name,f.kind==='check'?value==='on':f.kind==='number'?value===''?null:f.pesos?Math.round(Number(value)*100):Number(value):f.kind==='date'?new Date(`${value}:00+08:00`).toISOString():f.kind==='url'?value||null:value];}));action.mutate(body,{onSuccess:saved=>{if(!file){close();return;}setSavedId(saved.id);photo.mutate({id:saved.id,file},{onSuccess:close});}});}}>{inline&&allowPhoto&&<div className="se-image-picker"><Icon name="box" size={24}/>{picker}</div>}{form.map(f=>{
     const raw=f.name==='cost'&&row?.costKnown===false?'':row?.[f.name]??f.defaultValue,value=f.pesos&&typeof raw==='number'?(raw/100).toFixed(2):raw;return f.kind==='check'?<label className="check" key={f.name}><input name={f.name} type="checkbox" defaultChecked={value!==false}/>{f.label}</label>:<label key={f.name}>{f.label}{f.kind==='select'?<select name={f.name} defaultValue={String(value??'')} required={!f.optional}><option value="" disabled>Choose…</option>{f.options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:f.kind==='textarea'?<textarea name={f.name} defaultValue={String(value??'')} required={!f.optional}/>:<input name={f.name} type={f.kind==='date'?'datetime-local':f.kind??'text'} defaultValue={f.kind==='date'?dateInput(value):String(value??'')} required={!f.optional} min={f.min} max={f.max} step={f.step??(f.kind==='number'?'1':undefined)}/>}</label>;
-  })}{allowPhoto&&<><small>SKU means Stock Keeping Unit: a unique product code, such as MUG-BLUE-01.</small>{picker}<small>Choose a JPEG, PNG or WebP from your gallery or files, up to 4 MB.</small></>}<ErrorMessage error={fileError??action.error}/><button className="primary" disabled={pending||!!fileError}>Save</button></form></Dialog>;
+  })}{allowPhoto&&!inline&&<><small>SKU means Stock Keeping Unit: a unique product code, such as MUG-BLUE-01.</small>{picker}<small>Choose a JPEG, PNG or WebP from your gallery or files, up to 4 MB.</small></>}<ErrorMessage error={fileError??action.error}/><button className="primary" disabled={pending||!!fileError}>{inline?'Save product':'Save'}</button></form></EditFrame>;
 }
 function DeleteDialog({path,row,verb,close}:{path:string;row:Row;verb:string;close:()=>void}){
   const action=useAction(()=>send(`${path}/${row.id}`,'DELETE'));
@@ -93,8 +96,9 @@ function AssignSeller({product,close}:{product:Product;close:()=>void}){
   return <Dialog title={`Assign seller · ${product.name}`} close={close}><form onSubmit={e=>{e.preventDefault();action.mutate(fields(e).seller||null,{onSuccess:close});}}><label>Find a seller<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name or email"/></label><ErrorMessage error={users.error}/><label>Owner<select key={`${users.dataUpdatedAt}`} name="seller" defaultValue={product.sellerId??''}><option value="">Store-managed</option>{product.sellerId&&!options.some(user=>user.id===product.sellerId)&&<option value={product.sellerId}>{product.seller?.name??'Current seller'}</option>}{options.map(user=><option key={user.id} value={user.id}>{user.name} · {user.email}</option>)}</select></label><small>Ownership is locked after the first order.</small><ErrorMessage error={action.error}/><button className="primary" disabled={action.isPending||users.isPending}>Save ownership</button></form></Dialog>;
 }
 const rowProduct=(r:Row)=>r as unknown as Product;
-export function Resource({kind}:{kind:'products'|'categories'|'expenses'|'coupons'}){
-  const [edit,setEdit]=useState<Row|true|null>(null),[del,setDel]=useState<Row|null>(null);const path=`/admin/${kind}`;
+export function Resource({kind,embedded=false}:{kind:'products'|'categories'|'expenses'|'coupons';embedded?:boolean}){
+  const [edit,setEdit]=useState<Row|true|null>(embedded?true:null),[del,setDel]=useState<Row|null>(null);const path=`/admin/${kind}`;
+  const {search}=useLocation();useEffect(()=>{if(kind==='products'&&new URLSearchParams(search).get('edit')==='new')setEdit(true);},[search,kind]);
   const [photo,setPhoto]=useState<Product|null>(null),[owner,setOwner]=useState<Product|null>(null);
   const [listing,setListing]=useState<{product:Product;mode:ListingChange}|null>(null);
   const user=useSession().data?.user;
@@ -117,12 +121,14 @@ export function Resource({kind}:{kind:'products'|'categories'|'expenses'|'coupon
   const columns=sellerProducts?config.columns.filter(c=>c!==visibility&&c.title!=='Cost').concat({title:'Availability',render:r=>{
     const product=rowProduct(r);return <span className="badge">{!product.active?'Hidden':product.category?.active===false?'Category hidden':product.stock>0?'In stock':'Out of stock'}</span>;
   }}):config.columns;
-  return <>
-    <div className="heading"><h1>{sellerProducts?'My products':config.title}</h1><button type="button" className="primary" disabled={kind==='products'&&!options.length} onClick={()=>setEdit(true)}>Add {config.singular}</button></div>
+  const editor=edit&&<EditForm key={edit===true?'new':edit.id} inline={embedded} title={`${edit===true?'Add':'Edit'} ${config.singular}`} form={form} row={edit===true?undefined:edit} path={path} close={()=>setEdit(null)} allowPhoto={sellerProducts}/>;
+  const list=<>
+    <div className="heading">{embedded?<h2>Products ({grid.query.data?.meta?.total??0})</h2>:<h1>{sellerProducts?'My products':config.title}</h1>}<button type="button" className="primary" disabled={kind==='products'&&!options.length} onClick={()=>setEdit(true)}>Add {config.singular}</button></div>
     {sellerProducts&&<p className="muted">Upload photos, update prices and stock, or choose which products appear on the storefront.</p>}
     <ErrorMessage error={cats.error} retry={()=>void cats.refetch()}/>{kind==='products'&&cats.isSuccess&&!cats.data.length&&<p>No active categories are available. {sellerProducts?'Ask the store administrator to add one.':<Link to="/admin/categories">Add a category</Link>}</p>}
-    <Grid grid={grid} filters={config.filters} columns={[...columns,...extra,{title:'Actions',render:r=>{
+    <Grid grid={grid} filters={embedded?[activeFilter]:config.filters} columns={[...embedded?columns.filter(c=>c.title!=='SKU'):columns,...extra,{title:'Actions',render:r=>{
       const product=rowProduct(r),open=(mode:ListingChange)=>setListing({product,mode});
+      if(embedded)return <button type="button" onClick={()=>setEdit(r)}>Edit</button>;
       return <div className="actions">
         <button type="button" onClick={()=>setEdit(r)}>{sellerProducts?'Edit product':'Edit'}</button>
         {kind==='products'&&<button type="button" onClick={()=>setPhoto(product)}>{sellerProducts?(product.photo?'Manage photo':'Add photo'):'Manage photo'}</button>}
@@ -132,12 +138,13 @@ export function Resource({kind}:{kind:'products'|'categories'|'expenses'|'coupon
         </>}
       </div>;
     }}]}/>
-    {edit&&<EditForm title={`${edit===true?'Add':'Edit'} ${config.singular}`} form={form} row={edit===true?undefined:edit} path={path} close={()=>setEdit(null)} allowPhoto={sellerProducts}/>}
+    {!embedded&&editor}
     {del&&<DeleteDialog path={path} row={del} verb={verb} close={()=>setDel(null)}/>}
     {photo&&<PhotoEditor product={photo} close={()=>setPhoto(null)}/>}
     {owner&&<AssignSeller product={owner} close={()=>setOwner(null)}/>}
     {listing&&<ListingEditor product={listing.product} mode={listing.mode} close={()=>setListing(null)}/>}
   </>;
+  return embedded?<div className="se-seller-products"><section className="se-panel">{list}</section>{editor}</div>:list;
 }
 
 const optionList=(values:readonly string[])=>values.map(value=>({value,label:value.replaceAll('_',' ')}));
@@ -158,7 +165,23 @@ export function Users(){
 export function Audit(){const grid=useGrid<Row>('/admin/audit-logs');return <><h1>Audit log</h1><Grid grid={grid} columns={[{title:'Timestamp',render:r=>new Date(String(r.timestamp)).toLocaleString('en-PH',{timeZone:'Asia/Manila'})},col('action','Action'),col('entityType','Entity'),col('entityId','Record ID'),col('actorId','Actor ID')]}/></>;}
 
 async function submitRefund(payment:Payment,body:unknown){
-  return send(`/admin/payments/${payment.id}/refunds`,'POST',body);
+  const slot=`erd:pending-cash-refund:${payment.id}`;
+  const serialized=JSON.stringify(body);
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(serialized))),n=>n.toString(16).padStart(2,'0')).join('');
+  const prior=sessionStorage.getItem(slot);
+  const saved=prior?JSON.parse(prior) as {digest:string;key:string}:undefined;
+  if(saved&&saved.digest!==digest)throw new Error('A prior submission has an uncertain result. Retry it with the original details before starting another refund for this payment.');
+  const key=saved?.key??crypto.randomUUID();
+  sessionStorage.setItem(slot,JSON.stringify({digest,key}));
+  try{
+    const result=await send(`/admin/payments/${payment.id}/refunds`,'POST',body,key);
+    sessionStorage.removeItem(slot);
+    return result;
+  }catch(error){
+    const status=(error as {status?:number})?.status;
+    if(status&&status>=400&&status<500)sessionStorage.removeItem(slot);
+    throw error;
+  }
 }
 function RefundForm({order,payment,close}:{order:Order;payment:Payment;close:()=>void}){
   const action=useAction((body:unknown)=>submitRefund(payment,body));
@@ -167,10 +190,21 @@ function RefundForm({order,payment,close}:{order:Order;payment:Payment;close:()=
 }
 function Fulfillment(){
   const [selected,setSelected]=useState<string|null>(null),[editing,setEditing]=useState<Payment|null>(null),[confirm,setConfirm]=useState<{label:string;path:string;method:string;body?:unknown}|null>(null);
-  const me=useSession(),grid=useGrid<Order>('/admin/orders');const order=grid.query.data?.data.find(o=>o.id===selected);const next=order?statuses[statuses.indexOf(order.status)+1]:undefined;
+  type ManagedOrder=Order&{courierShipmentId?:string|null;courierLabelPending?:boolean};
+  const me=useSession(),grid=useGrid<ManagedOrder>('/admin/orders');const order=grid.query.data?.data.find(o=>o.id===selected);const next=order?statuses[statuses.indexOf(order.status)+1]:undefined;
+  const shipmentManaged=!!(order?.courierShipmentId||order?.courierLabelPending||order?.deliveryIssue);
+  const canCancel=order&&!shipmentManaged&&!order.trackingNumber&&['PENDING','CONFIRMED','PROCESSING'].includes(order.status)&&!order.payments.some(p=>p.paidAt||p.method==='CARD_ONLINE'&&p.attempt>0&&p.status==='UNPAID');
+  const canAdvance=order&&next&&next!=='CANCELLED'&&!shipmentManaged&&(next!=='SHIPPED'||!order.payments.some(p=>p.method!=='COD'&&!p.paidAt));
   const action=useAction((a:NonNullable<typeof confirm>)=>send(a.path,a.method,a.body));
   const close=()=>{setSelected(null);setEditing(null);setConfirm(null);action.reset();};
-  return <><h1>Orders and payments</h1><Grid grid={grid} filters={[{key:'status',label:'Order status',options:optionList(statuses)},{key:'method',label:'Method',options:[{value:'COD',label:'Cash on delivery'},{value:'CARD_ONLINE',label:'Card payment'},{value:'DEMO_ONLINE',label:'Simulated online'}]},{key:'paymentStatus',label:'Payment status',options:optionList(['UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED'])}]} columns={[{title:'Order',render:o=>o.id.slice(0,8)},{title:'Customer',render:o=>o.customer?.email},{title:'Date',render:o=>localDate(o.createdAt)},{title:'Status',render:o=>o.status},{title:'Payment',render:o=>o.payments[0]?.status},{title:'Total',render:o=>peso(o.total)},{title:'Actions',render:o=><button onClick={()=>setSelected(o.id)}>Review</button>}]}/>{order&&!editing&&!confirm&&<Dialog title={`Order ${order.id.slice(0,8)}`} close={close}><p>{order.customer?.name} · {order.customer?.email}</p><p>{order.address.recipient}, {order.address.street}, {order.address.city}, {order.address.province} {order.address.postalCode} · {order.address.phone}</p><ul>{order.items.map(i=><li key={i.id}>{i.quantity} × {i.name} · {peso(i.unitPrice*i.quantity-i.discount)}</li>)}</ul><p>Total {peso(order.total)} · {order.status}</p><div className="actions">{next&&next!=='CANCELLED'&&<button onClick={()=>setConfirm({label:`Move order to ${next}?`,path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:next}})}>Mark {next.toLowerCase()}</button>}{['PENDING','CONFIRMED','PROCESSING'].includes(order.status)&&!order.payments.some(p=>p.paidAt)&&<button onClick={()=>setConfirm({label:'Cancel this order?',path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:'CANCELLED'}})}>Cancel order</button>}</div>{order.payments.map(p=><section key={p.id}><h3>{displayMethod(p.method)} · {p.status}</h3><p>{peso(p.amount)}{p.paidAt&&` · collected ${localDate(p.paidAt)}`}</p>{p.refunds.map(r=><p key={r.id}>{localDate(r.refundedAt)} · {peso(r.amount)} · {r.reason}</p>)}<div className="actions">{p.method==='COD'&&p.status==='UNPAID'&&order.status==='DELIVERED'&&<button onClick={()=>setConfirm({label:'Confirm cash was collected?',path:`/admin/orders/${order.id}/confirm-payment`,method:'POST'})}>Confirm collected COD</button>}{p.paidAt&&isAdminRole(me.data?.user.role)&&<button onClick={()=>setEditing(p)}>Approve refund / return</button>}</div></section>)}</Dialog>}{order&&editing&&<RefundForm order={order} payment={editing} close={()=>setEditing(null)}/>} {confirm&&<Confirm title={confirm.label} close={()=>{action.reset();setConfirm(null);}} pending={action.isPending} error={action.error} confirm={()=>action.mutate(confirm,{onSuccess:()=>setConfirm(null)})}>This action updates the order and records it in the audit log.</Confirm>}</>;
+  return <><h1>Orders and payments</h1><Grid grid={grid} filters={[{key:'status',label:'Order status',options:optionList(statuses)},{key:'method',label:'Method',options:[{value:'COD',label:'Cash on delivery'},{value:'CARD_ONLINE',label:'Historical card payment'},{value:'DEMO_ONLINE',label:'Historical simulated payment'}]},{key:'paymentStatus',label:'Payment status',options:optionList(['UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED'])}]} columns={[{title:'Order',render:o=>o.id.slice(0,8)},{title:'Customer',render:o=>o.customer?.email},{title:'Date',render:o=>localDate(o.createdAt)},{title:'Status',render:o=>o.status},{title:'Payment',render:o=>o.payments[0]?.status},{title:'Total',render:o=>peso(o.total)},{title:'Actions',render:o=><button onClick={()=>setSelected(o.id)}>Review</button>}]}/>
+  {order&&!editing&&!confirm&&<Dialog title={`Order ${order.id.slice(0,8)}`} close={close}>
+    <p>{order.customer?.name} · {order.customer?.email}</p><p>{order.address.recipient}, {order.address.street}, {order.address.city}, {order.address.province} {order.address.postalCode} · {order.address.phone}</p>
+    <ul>{order.items.map(i=><li key={i.id}>{i.quantity} × {i.name} · {peso(i.unitPrice*i.quantity-i.discount)}</li>)}</ul><p>Total {peso(order.total)} · {order.status}</p>
+    {isAdminRole(me.data?.user.role)&&order.status==='DELIVERED'&&order.payments.some(p=>p.method==='COD'&&p.paidAt)&&<Link to={`/admin/sales-invoices?order=${order.id}`}>Open invoice register</Link>}
+    <div className="actions">{canAdvance&&<button onClick={()=>setConfirm({label:`Move order to ${next}?`,path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:next}})}>Mark {next.toLowerCase()}</button>}{canCancel&&<button onClick={()=>setConfirm({label:'Cancel this order?',path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:'CANCELLED'}})}>Cancel order</button>}{(shipmentManaged||order.trackingNumber)&&['PROCESSING','SHIPPED','DELIVERED'].includes(order.status)&&<Link className="button" to={`/admin/tracking?search=${order.id}&status=${order.status}`}>Open shipment tracking</Link>}</div>
+    {order.payments.map(p=><section key={p.id}><h3>{displayMethod(p.method)} · {p.status}</h3><p>{peso(p.amount)}{p.paidAt&&` · collected ${localDate(p.paidAt)}`}</p>{p.refunds.map(r=><p key={r.id}>{localDate(r.refundedAt)} · {peso(r.amount)} · {r.reason}</p>)}<div className="actions">{p.method==='COD'&&p.status==='UNPAID'&&order.status==='DELIVERED'&&<button onClick={()=>setConfirm({label:'Confirm cash was collected?',path:`/admin/orders/${order.id}/confirm-payment`,method:'POST'})}>Confirm collected COD</button>}{p.method==='COD'&&p.paidAt&&isAdminRole(me.data?.user.role)&&<button onClick={()=>setEditing(p)}>Record refund / return</button>}</div></section>)}
+  </Dialog>}{order&&editing&&<RefundForm order={order} payment={editing} close={()=>setEditing(null)}/>} {confirm&&<Confirm title={confirm.label} close={()=>{action.reset();setConfirm(null);}} pending={action.isPending} error={action.error} confirm={()=>action.mutate(confirm,{onSuccess:()=>setConfirm(null)})}>This action updates the order and records it in the audit log.</Confirm>}</>;
 }
 type AdminReturn=ReturnRequest&{orderItem:{name:string;quantity:number;unitPrice:number;discount:number;order:{id:string;payments:Payment[]}}};
 export function ReturnsQueue(){

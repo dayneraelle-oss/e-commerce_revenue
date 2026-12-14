@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: shopease-api
+    runtime: docker
+    plan: starter
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    preDeployCommand: npm run migration
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SEED_DEMO
+        value: "false"
+      - key: DEMO_PAYMENTS_ENABLED
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: TRANSACTIONAL_EMAIL_FROM
+        sync: false
