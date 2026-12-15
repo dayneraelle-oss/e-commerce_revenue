@@ -2,7 +2,7 @@
 import {afterEach,expect,test,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {MemoryRouter,useLocation} from 'react-router-dom';
+import {MemoryRouter,Route,Routes,useLocation} from 'react-router-dom';
 import {ApiError,peso,queryString} from '../src/api/erd';
 import {afterSignIn} from '../src/auth-navigation';
 import {ErrorMessage,Pagination} from '../src/components/erd-ui';
@@ -68,6 +68,27 @@ test('customer menu opens Vouchers and carries the selected offer to checkout',a
   expect(code.value).toBe('CANVAS25');
   expect(screen.getByRole('link',{name:seller.name}).getAttribute('href')).toBe(`/shops/${seller.id}`);
 },15000);
+test('refreshing an order shows shipment details and later delivery exceptions',async()=>{
+  const {OrderDetails}=await import('../src/pages/store');
+  const id='test-order';
+  const order={id,status:'PROCESSING',deliveryIssue:null as string|null,carrier:null as string|null,trackingNumber:null as string|null,
+    createdAt:'2026-12-15T09:00:00Z',address:{recipient:'Buyer',street:'Main Street',city:'Manila',province:'Metro Manila',postalCode:'1000'},
+    items:[],payments:[],subtotal:62000,shipping:5000,tax:0,discount:0,total:67000};
+  vi.stubGlobal('fetch',(input:RequestInfo|URL)=>new URL(String(input),'http://localhost').pathname.endsWith(`/orders/${id}`)?Response.json({data:order}):new Response(null,{status:404}));
+  const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/orders/${id}`]} future={{v7_startTransition:true,v7_relativeSplatPath:true}}><Routes><Route path="/orders/:id" element={<OrderDetails/>}/></Routes></MemoryRouter></QueryClientProvider>);
+  const panel=within(await screen.findByRole('region',{name:'Delivery progress'}));
+  expect(panel.getByRole('status').textContent).toContain('Preparing');
+  expect(panel.queryByText('Tracking number')).toBeNull();
+  Object.assign(order,{status:'SHIPPED',carrier:'Example Courier',trackingNumber:'PKG-123'});
+  fireEvent.click(panel.getByRole('button',{name:'Refresh delivery status'}));
+  expect(await panel.findByText('PKG-123')).toBeTruthy();
+  expect(panel.getByText('Example Courier')).toBeTruthy();
+  expect(panel.getByRole('status').textContent).toContain('In transit');
+  order.deliveryIssue='FAILED';
+  fireEvent.click(panel.getByRole('button',{name:'Refresh delivery status'}));
+  expect(await panel.findByText('Delivery unsuccessful')).toBeTruthy();
+});
 test('a customer denied access can switch accounts and return to the same admin page',async()=>{
   const customer={user:{id:'customer',email:'buyer@example.test',name:'Buyer',role:'CUSTOMER',active:true},csrfToken:'customer-token'};
   const admin={user:{id:'admin',email:'admin@example.test',name:'Admin',role:'ADMIN',active:true},csrfToken:'admin-token'};

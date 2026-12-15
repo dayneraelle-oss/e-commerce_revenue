@@ -6,6 +6,7 @@ import {api,get,send,queryString,peso,localDate,displayMethod,uploadPhoto,produc
 import {useAction,useSession} from '../hooks/erd';
 import {Confirm,Dialog,Empty,ErrorMessage,Loading,Pagination,statuses} from '../components/erd-ui';
 import {fields} from './store';
+import {PackageFulfillment} from '../components/package-fulfillment';
 
 type Row={id:string;[key:string]:unknown};
 type Column<T>={title:string;render:(row:T)=>ReactNode};
@@ -210,17 +211,20 @@ function RefundForm({order,payment,close}:{order:Order;payment:Payment;close:()=
 }
 function Fulfillment(){
   const [selected,setSelected]=useState<string|null>(null),[editing,setEditing]=useState<Payment|null>(null),[confirm,setConfirm]=useState<{label:string;path:string;method:string;body?:unknown}|null>(null);
-  type ManagedOrder=Order&{courierShipmentId?:string|null;courierLabelPending?:boolean};
+  type ManagedOrder=Order&{courierShipmentId?:string|null;courierLabelPending?:boolean;canEnableSellerFulfillment?:boolean};
   const me=useSession(),grid=useGrid<ManagedOrder>('/admin/orders');const order=grid.query.data?.data.find(o=>o.id===selected);const next=order?statuses[statuses.indexOf(order.status)+1]:undefined;
   const shipmentManaged=!!(order?.courierShipmentId||order?.courierLabelPending||order?.deliveryIssue);
-  const canCancel=order&&!shipmentManaged&&!order.trackingNumber&&['PENDING','CONFIRMED','PROCESSING'].includes(order.status)&&!order.payments.some(p=>p.paidAt||p.method==='CARD_ONLINE'&&p.attempt>0&&p.status==='UNPAID');
-  const canAdvance=order&&next&&next!=='CANCELLED'&&!shipmentManaged&&(next!=='SHIPPED'||!order.payments.some(p=>p.method!=='COD'&&!p.paidAt));
+  const hasPackages=!!order?.shipments?.length;
+  const canCancel=order&&!shipmentManaged&&!order.trackingNumber&&['PENDING','CONFIRMED','PROCESSING'].includes(order.status)&&!order.shipments?.some(p=>p.status!=='PENDING'&&p.status!=='READY')&&!order.payments.some(p=>p.paidAt||p.method==='CARD_ONLINE'&&p.attempt>0&&p.status==='UNPAID');
+  const canAdvance=order&&next&&next!=='CANCELLED'&&!shipmentManaged&&(!hasPackages||next==='CONFIRMED'||next==='PROCESSING')&&(next!=='SHIPPED'||!order.payments.some(p=>p.method!=='COD'&&!p.paidAt));
   const action=useAction((a:NonNullable<typeof confirm>)=>send(a.path,a.method,a.body));
   const close=()=>{setSelected(null);setEditing(null);setConfirm(null);action.reset();};
   return <><h1>Orders and payments</h1><Grid grid={grid} filters={[{key:'status',label:'Order status',options:optionList(statuses)},{key:'method',label:'Method',options:[{value:'COD',label:'Cash on delivery'},{value:'CARD_ONLINE',label:'Historical card payment'},{value:'DEMO_ONLINE',label:'Historical simulated payment'}]},{key:'paymentStatus',label:'Payment status',options:optionList(['UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED'])}]} columns={[{title:'Order',render:o=>o.id.slice(0,8)},{title:'Customer',render:o=>o.customer?.email},{title:'Date',render:o=>localDate(o.createdAt)},{title:'Status',render:o=>o.status},{title:'Payment',render:o=>o.payments[0]?.status},{title:'Total',render:o=>peso(o.total)},{title:'Actions',render:o=><button onClick={()=>setSelected(o.id)}>Review</button>}]}/>
   {order&&!editing&&!confirm&&<Dialog title={`Order ${order.id.slice(0,8)}`} close={close}>
     <p>{order.customer?.name} · {order.customer?.email}</p><p>{order.address.recipient}, {order.address.street}, {order.address.city}, {order.address.province} {order.address.postalCode} · {order.address.phone}</p>
     <ul>{order.items.map(i=><li key={i.id}>{i.quantity} × {i.name} · {peso(i.unitPrice*i.quantity-i.discount)}</li>)}</ul><p>Total {peso(order.total)} · {order.status}</p>
+    {order.canEnableSellerFulfillment&&<p><button type="button" onClick={()=>setConfirm({label:'Enable seller fulfillment?',path:`/admin/orders/${order.id}/seller-fulfillment`,method:'POST'})}>Enable seller fulfillment</button></p>}
+    {hasPackages&&<section><h3>Seller packages</h3><p>Record each package’s outcome after checking with its courier. Confirm order-level COD only after verifying all packages and collections.</p>{order.shipments?.some(p=>p.status==='RETURNED')&&<p role="status">A package was returned. Reconcile partial collections separately; this order cannot be marked fully paid.</p>}{order.shipments?.map(parcel=><PackageFulfillment key={parcel.id} parcel={parcel} orderId={order.id} orderStatus={order.status} scope="admin"/>)}</section>}
     {isAdminRole(me.data?.user.role)&&order.status==='DELIVERED'&&order.payments.some(p=>p.method==='COD'&&p.paidAt)&&<Link to={`/admin/sales-invoices?order=${order.id}`}>Open invoice register</Link>}
     <div className="actions">{canAdvance&&<button onClick={()=>setConfirm({label:`Move order to ${next}?`,path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:next}})}>Mark {next.toLowerCase()}</button>}{canCancel&&<button onClick={()=>setConfirm({label:'Cancel this order?',path:`/admin/orders/${order.id}/status`,method:'PATCH',body:{status:'CANCELLED'}})}>Cancel order</button>}{(shipmentManaged||order.trackingNumber)&&['PROCESSING','SHIPPED','DELIVERED'].includes(order.status)&&<Link className="button" to={`/admin/tracking?search=${order.id}&status=${order.status}`}>Open shipment tracking</Link>}</div>
     {order.payments.map(p=><section key={p.id}><h3>{displayMethod(p.method)} · {p.status}</h3><p>{peso(p.amount)}{p.paidAt&&` · collected ${localDate(p.paidAt)}`}</p>{p.refunds.map(r=><p key={r.id}>{localDate(r.refundedAt)} · {peso(r.amount)} · {r.reason}</p>)}<div className="actions">{p.method==='COD'&&p.status==='UNPAID'&&order.status==='DELIVERED'&&<button onClick={()=>setConfirm({label:'Confirm cash was collected?',path:`/admin/orders/${order.id}/confirm-payment`,method:'POST'})}>Confirm collected COD</button>}{p.method==='COD'&&p.paidAt&&isAdminRole(me.data?.user.role)&&<button onClick={()=>setEditing(p)}>Record refund / return</button>}</div></section>)}

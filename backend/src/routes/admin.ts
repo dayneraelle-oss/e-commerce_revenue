@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {audit,conflict,db,id,meta,method,missing,money,orderInclude,page,paging,param,person,positiveMoney,serial,status,text,photoSelect,Problem} from '../core';
 import {couponBody,couponValid} from '../services/vouchers';
 import {actor,guard,isAdminRole} from '../middleware/auth';
-import {businessSettings,capture,checkoutKey,refund,refundBody,transition} from '../services/commerce';
+import {businessSettings,canEnableSellerFulfillment,capture,checkoutKey,enableSellerFulfillment,refund,refundBody,transition} from '../services/commerce';
 import {decideReturn,returnDecision} from '../services/returns';
 import {normalizePhoto,photoLimit,photoTypes} from '../services/photos';
 import {recordSellerPayout,sellerSettlement} from '../services/settlements';
@@ -15,6 +15,7 @@ import {invoiceBody,issueInvoice,issuerBody,voidInvoice} from '../services/invoi
 import {operationsHealth} from '../services/operations-health';
 import {emailConfigured} from '../services/email';
 import {business} from './business';
+import {staffShipmentAction,updateSellerShipment} from '../services/seller-shipments';
 
 export const admin=Router();
 admin.use(guard('STAFF','ADMIN','SELLER'));
@@ -107,15 +108,19 @@ admin.post('/categories',(req,res)=>audited(req,res,'Category','CREATED',tx=>tx.
 admin.patch('/categories/:id',(req,res)=>audited(req,res,'Category','UPDATED',tx=>tx.category.update({where:{id:param(req)},data:categoryBody.partial().parse(req.body)})));
 admin.delete('/categories/:id',(req,res)=>audited(req,res,'Category','ARCHIVED',tx=>tx.category.update({where:{id:param(req)},data:{active:false}})));
 admin.get('/orders',async(req,res)=>{
-  const q=page.extend({status:status.optional(),method:method.optional(),paymentStatus:z.enum(['UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED']).optional()}).parse(req.query);
-  const where:Prisma.OrderWhereInput={status:q.status,payments:q.method||q.paymentStatus?{some:{method:q.method,status:q.paymentStatus}}:undefined,OR:q.search?[{customer:{email:contains(q.search)}},...(id.safeParse(q.search).success?[{id:q.search}]:[])]:undefined};
-  await list(res,q,db.order.findMany({where,include:{...orderInclude,customer:{select:person}},orderBy:[{createdAt:'desc'},{id:'desc'}],...paging(q)}),db.order.count({where}));
+  const q=page.extend({status:status.optional(),method:method.optional(),paymentStatus:z.enum(['UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED']).optional(),legacyTracking:z.literal('true').optional()}).parse(req.query);
+  const where:Prisma.OrderWhereInput={status:q.status,shipments:q.legacyTracking?{none:{}}:undefined,payments:q.method||q.paymentStatus?{some:{method:q.method,status:q.paymentStatus}}:undefined,OR:q.search?[{customer:{email:contains(q.search)}},...(id.safeParse(q.search).success?[{id:q.search}]:[])]:undefined};
+  const [orders,total]=await db.$transaction([db.order.findMany({where,include:{...orderInclude,customer:{select:person}},orderBy:[{createdAt:'desc'},{id:'desc'}],...paging(q)}),db.order.count({where})]);
+  res.json({data:orders.map(order=>({...order,canEnableSellerFulfillment:canEnableSellerFulfillment(order)})),meta:meta(q,total)});
 });
 admin.patch('/orders/:id/status',async(req,res)=>res.json({data:await transition(param(req),actor(req),z.object({status}).strict().parse(req.body).status)}));
+admin.post('/orders/:id/seller-fulfillment',async(req,res)=>res.json({data:await enableSellerFulfillment(param(req),actor(req))}));
+admin.patch('/orders/:id/shipments/:shipmentId',async(req,res)=>res.json({data:await updateSellerShipment(param(req),id.parse(req.params.shipmentId),actor(req),'staff',staffShipmentAction.parse(req.body))}));
 admin.patch('/orders/:id/tracking',async(req,res)=>{
   const orderId=param(req),body=z.object({carrier:text.max(80),trackingNumber:text.max(120)}).strict().parse(req.body);
   const data=await serial(async tx=>{
-    const order=await tx.order.findUnique({where:{id:orderId}});if(!order) missing();
+    const order=await tx.order.findUnique({where:{id:orderId},include:{_count:{select:{shipments:true}}}});if(!order) missing();
+    if(order._count.shipments)conflict('Use individual package tracking for this order');
     if(order.courierShipmentId||order.courierLabelPending||order.deliveryIssue) conflict('Resolve the current shipment before editing tracking');
     if(!['PROCESSING','SHIPPED','DELIVERED'].includes(order.status)) conflict('Tracking can be recorded once the order is processing');
     if(order.carrier===body.carrier&&order.trackingNumber===body.trackingNumber) return order;

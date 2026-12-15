@@ -1,0 +1,12 @@
+.order-delivery .heading{margin-bottom:.75rem}
+.order-delivery h2,.delivery-ownership{margin-bottom:0}
+.delivery-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.5rem;list-style:none;padding:0;margin:1rem 0}
+.delivery-stages li{padding:.6rem .75rem;border:1px solid var(--line);border-radius:.55rem}
+.delivery-stages li[aria-current]{border-color:var(--blue);background:var(--lavender,#edf4ff)}
+.delivery-stages small{display:block}
+.delivery-tracking{display:flex;flex-wrap:wrap;gap:.75rem 2rem}
+.delivery-tracking div{min-width:0}
+.delivery-tracking dt{font-weight:650}
+.delivery-tracking dd{margin:0;overflow-wrap:anywhere}
+.delivery-packages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.75rem}
+.delivery-packages article{overflow-wrap:anywhere}

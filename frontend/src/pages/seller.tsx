@@ -2,9 +2,11 @@ import {useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
 import {api,get,localDate,peso,queryString,send} from '../api/erd';
-import {Empty,ErrorMessage,Loading,Pagination} from '../components/erd-ui';
+import {Dialog,Empty,ErrorMessage,Loading,Pagination} from '../components/erd-ui';
 import {Resource,Table} from './admin';
 import {useAction,useSession} from '../hooks/erd';
+import type {Address,OrderPackage,Status} from '../api/erd';
+import {packageLabels,PackageFulfillment} from '../components/package-fulfillment';
 import {amount,count,DateRange,day,Metric,monthStart,Panel,StatusMark} from '../components/dashboard-parts';
 import {Icon,type ShopIcon} from '../components/commerce-icons';
 
@@ -35,11 +37,19 @@ export function SellerShipping(){
 }
 type Sale={id:string;name:string;sku:string;quantity:number;createdAt:string;netMerchandise:number;returnedUnits:number};
 export function SellerOrders(){
-  const [page,setPage]=useState(1),[search,setSearch]=useState('');
+  const [page,setPage]=useState(1),[search,setSearch]=useState(''),[selected,setSelected]=useState<string|null>(null);
   const [params,setParams]=useSearchParams(),order=params.get('order')??undefined;
-  type Row={id:string;status:string;deliveryIssue:string|null;createdAt:string;merchandise:number;items:{name:string;quantity:number}[]};
+  type Row={id:string;status:Status;deliveryIssue:string|null;createdAt:string;merchandise:number;items:{name:string;quantity:number}[];shipment:OrderPackage|null;shippingAddress:Address|null};
   const path='/seller/orders'+queryString({page,search:search.trim(),order});const orders=useQuery({queryKey:['seller-orders',path],queryFn:()=>api<Row[]>(path)});
-  return <><h1>Orders for my products</h1><p className="muted">See fulfillment updates and merchandise totals for your own listings.</p>{order&&<button type="button" onClick={()=>{setParams({});setSearch('');setPage(1);}}>Show all orders</button>}<label>Find by product<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label><ErrorMessage error={orders.error}/>{orders.isPending&&<Loading/>}{orders.data&&<Table items={orders.data.data} rowKey={o=>o.id} columns={[{title:'Order',render:o=>`#${o.id.slice(0,8)}`},{title:'Products',render:o=>o.items.map(i=>`${i.quantity} × ${i.name}`).join(', ')},{title:'Status',render:o=><StatusMark status={o.deliveryIssue==='RETURNED'?'RETURNED':o.status}/>},{title:'Merchandise',render:o=>peso(o.merchandise)},{title:'Date',render:o=>localDate(o.createdAt)}]}/>}<Pagination page={page} setPage={setPage} meta={orders.data?.meta}/></>;
+  const current=orders.data?.data.find(o=>o.id===selected);
+  const packageAction=(o:Row)=>{
+    if(o.status==='PENDING'||o.status==='CONFIRMED')return <span className="muted">Waiting for ShopEase to start processing</span>;
+    if(o.shipment)return <button onClick={()=>setSelected(o.id)}>View my package</button>;
+    return <span className="muted">{o.status==='PROCESSING'?'No seller package assigned. Contact ShopEase.':o.status==='CANCELLED'?'No package':'Managed by ShopEase'}</span>;
+  };
+  return <><h1>Orders for my products</h1><p className="muted">You can pack your items once ShopEase moves the order to Processing. Enter tracking after handing your package to the courier.</p>{order&&<button type="button" onClick={()=>{setParams({});setSearch('');setPage(1);}}>Show all orders</button>}<label>Find by product<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></label><ErrorMessage error={orders.error}/>{orders.isPending&&<Loading/>}{orders.data&&<Table items={orders.data.data} rowKey={o=>o.id} columns={[{title:'Order',render:o=>`#${o.id.slice(0,8)}`},{title:'Products',render:o=>o.items.map(i=>`${i.quantity} × ${i.name}`).join(', ')},{title:'Status',render:o=>o.shipment&&!['PENDING','CONFIRMED','CANCELLED'].includes(o.status)?packageLabels[o.shipment.status]:<StatusMark status={o.deliveryIssue==='RETURNED'?'RETURNED':o.status}/>},{title:'Merchandise',render:o=>peso(o.merchandise)},{title:'Date',render:o=>localDate(o.createdAt)},{title:'Package',render:packageAction}]}/>}<Pagination page={page} setPage={setPage} meta={orders.data?.meta}/>
+    {current?.shipment&&<Dialog title={`Package for order #${current.id.slice(0,8)}`} close={()=>setSelected(null)}><PackageFulfillment parcel={{...current.shipment,items:current.items}} orderId={current.id} orderStatus={current.status} scope="seller" address={current.shippingAddress}/></Dialog>}
+  </>;
 }
 export function SellerSales(){
   const [page,setPage]=useState(1),[search,setSearch]=useState('');

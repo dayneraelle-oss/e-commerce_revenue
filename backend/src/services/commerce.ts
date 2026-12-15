@@ -16,13 +16,19 @@ export async function businessSettings(tx:Prisma.TransactionClient=db){
   const defaults=settings();
   return saved??{name:'Revenue Store',shippingFee:defaults.shipping,taxBps:defaults.taxBps,requireCodCoverage:false};
 }
+async function shippingBreakdown(tx:Prisma.TransactionClient,productSellerIds:readonly (string|null)[],fallbackFee:number){
+  const owners=[...new Set(productSellerIds)].sort((a,b)=>(a??'').localeCompare(b??''));
+  const sellerIds=owners.filter(id=>id!==null);
+  const sellers=sellerIds.length?await tx.user.findMany({where:{id:{in:sellerIds}},select:{id:true,name:true,active:true,role:true,sellerShippingFee:true}}):[];
+  const groups=owners.map(sellerId=>{
+    const seller=sellers.find(s=>s.id===sellerId);
+    return {ownerKey:sellerId??'platform',sellerId,sellerName:seller?.name??(sellerId?'Marketplace seller':'ShopEase'),fee:seller?.active&&seller.role==='SELLER'?seller.sellerShippingFee:null};
+  });
+  const shared=groups.map(group=>group.fee===null?1:0),shares=allocate(fallbackFee,shared);
+  return groups.map(({fee,...group},i)=>({...group,shipping:fee??shares[i]}));
+}
 export async function orderShipping(tx:Prisma.TransactionClient,productSellerIds:readonly (string|null)[],fallbackFee:number){
-  const owners=new Set(productSellerIds);
-  if(!owners.size)return 0;
-  const sellerIds=[...owners].filter(id=>id!==null);
-  const sellers=sellerIds.length?await tx.user.findMany({where:{id:{in:sellerIds},role:'SELLER',active:true,sellerShippingFee:{not:null}},select:{sellerShippingFee:true}}):[];
-  // Charge each configured seller once; all remaining merchandise shares the platform fee.
-  return sellers.reduce((fee,seller)=>fee+(seller.sellerShippingFee??0),sellers.length<owners.size?fallbackFee:0);
+  return (await shippingBreakdown(tx,productSellerIds,fallbackFee)).reduce((sum,group)=>sum+group.shipping,0);
 }
 export const address=z.object({recipient:text,street:text,city:text,province:text,postalCode:z.string().trim().regex(/^\d{4}$/),phone:z.string().trim().regex(/^[+\d][\d ()-]{6,19}$/)}).strict();
 export const checkoutBody=z.object({address,method:z.literal('COD'),couponCode:z.string().trim().min(1).max(40).transform(v=>v.toUpperCase()).optional()}).strict();
@@ -72,15 +78,20 @@ async function priceCart(tx:Prisma.TransactionClient,customerId:string,input:Che
   const {shippingFee,taxBps,requireCodCoverage}=await businessSettings(tx),net=subtotal-discount;
   const zone=await tx.codDeliveryZone.findUnique({where:{postalCode:input.address.postalCode}});
   if(zone?.enabled===false||requireCodCoverage&&!zone)throw new Problem(409,'COD_AREA_UNAVAILABLE','Cash on delivery is not available for this postal code');
-  const shipping=await orderShipping(tx,cart.items.map(i=>i.product.sellerId),zone?.shippingFee??shippingFee);
+  const groups=await shippingBreakdown(tx,cart.items.map(i=>i.product.sellerId),zone?.shippingFee??shippingFee);
+  const shipping=groups.reduce((sum,group)=>sum+group.shipping,0);
   const tax=Math.floor((net*taxBps+5000)/10000);
   const total=net+shipping+tax;
   if(total>2_147_483_647)conflict('Order exceeds the checkout amount limit');
   const quote={subtotal,discount,shipping,tax,total,currency:'PHP'};
-  return {cart,quote,shares:allocate(discount,eligibleAmounts),couponId};
+  const shares=allocate(discount,eligibleAmounts);
+  const groupNet=groups.map(group=>cart.items.reduce((sum,item,i)=>sum+(item.product.sellerId===group.sellerId?amounts[i]-shares[i]:0),0));
+  const taxShares=allocate(tax,groupNet);
+  const shipments=groups.some(group=>group.sellerId)?groups.map(({shipping,...group},i)=>({...group,collectAmount:groupNet[i]+shipping+taxShares[i]})):[];
+  return {cart,quote,shares,couponId,shipments};
 }
 function quoteSignature(userId:string,input:CheckoutInput,priced:Awaited<ReturnType<typeof priceCart>>){
-  return createHmac('sha256',sessionSecret()).update(JSON.stringify([userId,input,priced.quote,priced.couponId,priced.shares,priced.cart.items.map(i=>[i.productId,i.quantity,i.product.price,i.product.sellerId])])).digest('hex');
+  return createHmac('sha256',sessionSecret()).update(JSON.stringify([userId,input,priced.quote,priced.couponId,priced.shares,priced.shipments.map(s=>[s.ownerKey,s.collectAmount]),priced.cart.items.map(i=>[i.productId,i.quantity,i.product.price,i.product.sellerId])])).digest('hex');
 }
 export async function quoteCheckout(userId:string,input:CheckoutInput,lines?:ManualLines){
   return serial(async tx=>{const priced=await priceCart(tx,userId,input,lines);return {...priced.quote,quoteToken:quoteSignature(userId,input,priced)};});
@@ -98,13 +109,13 @@ export async function checkout(customerId:string,key:string,input:CheckoutInput,
     const previous=await tx.order.findUnique({where,include:orderInclude});
     if(previous) return replay(previous);
     const priced=await priceCart(tx,customerId,input,manual?.lines);
-    const {cart,quote,shares,couponId}=priced;
+    const {cart,quote,shares,couponId,shipments}=priced;
     if(quoteToken && quoteSignature(customerId,input,priced)!==quoteToken) conflict('Your quote changed. Review the updated total before placing the order');
     if(couponId) await tx.coupon.update({where:{id:couponId},data:{used:{increment:1}}});
     const sellerCommissionBps=commission();
     const order=await tx.order.create({data:{customerId,checkoutKey:key,checkoutFingerprint:fingerprint,address:input.address,...quote,couponId,
       items:{create:cart.items.map(({product,quantity},i)=>({productId:product.id,name:product.name,sku:product.sku,categoryName:product.category.name,quantity,unitPrice:product.price,unitCost:product.cost,unitCostKnown:product.costKnown,sellerSnapshotId:product.sellerId,sellerCommissionBps:product.sellerId?sellerCommissionBps:0,discount:shares[i]}))},
-      payments:{create:{method:input.method,amount:quote.total,idempotencyKey:`${customerId}:${key}`}}
+      payments:{create:{method:input.method,amount:quote.total,idempotencyKey:`${customerId}:${key}`}},shipments:{create:shipments}
     },include:orderInclude});
     for(const {product,quantity} of cart.items){
       const result=await tx.product.updateMany({where:{id:product.id,active:true,category:{active:true},stock:{gte:quantity}},data:{stock:{decrement:quantity}}});
@@ -123,6 +134,41 @@ export async function checkout(customerId:string,key:string,input:CheckoutInput,
   }
 }
 export const nextStatus:Partial<Record<OrderStatus,OrderStatus>>={PENDING:'CONFIRMED',CONFIRMED:'PROCESSING',PROCESSING:'SHIPPED',SHIPPED:'DELIVERED'};
+type FulfillmentOrder=Prisma.OrderGetPayload<{include:typeof orderInclude}>;
+function legacyPackageAmounts(order:FulfillmentOrder){
+  const [payment]=order.payments;
+  if(order.shipments.length||order.carrier||order.trackingNumber||order.courierShipmentId||order.courierLabelPending||order.courierStatus||order.deliveryIssue||order.deliveryAttempt||order.payments.length!==1||payment.method!=='COD'||payment.status!=='UNPAID'||payment.paidAt||payment.amount!==order.total||!order.items.some(item=>item.sellerSnapshotId))return null;
+  const bySeller=new Map<string|null,number>();
+  for(const item of order.items)bySeller.set(item.sellerSnapshotId,(bySeller.get(item.sellerSnapshotId)??0)+item.quantity*item.unitPrice-item.discount);
+  const groups=[...bySeller].sort(([a],[b])=>(a??'').localeCompare(b??''));
+  const net=groups.map(([,amount])=>amount),netTotal=net.reduce((sum,amount)=>sum+amount,0),extraTotal=order.shipping+order.tax;
+  if(net.some(amount=>amount<0)||extraTotal<0||netTotal+extraTotal!==order.total)return null;
+  const extra=allocate(extraTotal,netTotal?net:net.map(()=>1));
+  return groups.map(([sellerId,amount],i)=>({sellerId,collectAmount:amount+extra[i]}));
+}
+export const canEnableSellerFulfillment=(order:FulfillmentOrder)=>order.status==='PROCESSING'&&legacyPackageAmounts(order)!==null;
+
+async function createLegacyPackages(tx:Prisma.TransactionClient,orderId:string,who:string,groups:NonNullable<ReturnType<typeof legacyPackageAmounts>>){
+  const sellerIds=groups.flatMap(({sellerId})=>sellerId?[sellerId]:[]);
+  const names=new Map((await tx.user.findMany({where:{id:{in:sellerIds}},select:{id:true,name:true}})).map(user=>[user.id,user.name]));
+  await tx.orderShipment.createMany({data:groups.map(({sellerId,collectAmount})=>({orderId,ownerKey:sellerId??'platform',sellerId,sellerName:sellerId?names.get(sellerId)??'Marketplace seller':'ShopEase',collectAmount}))});
+  await audit(tx,who,'PACKAGES_CREATED','Order',orderId,{count:groups.length});
+}
+
+export async function enableSellerFulfillment(orderId:string,who:string){
+  return serial(async tx=>{
+    const order=await tx.order.findUnique({where:{id:orderId},include:orderInclude});
+    if(!order)missing();
+    if(order.status!=='PROCESSING')conflict('Seller fulfillment can only be enabled on processing orders');
+    if(order.shipments.length)return order;
+    const groups=legacyPackageAmounts(order);
+    if(!groups)conflict('This order is not eligible for seller fulfillment. Check its payment and shipment records.');
+    await createLegacyPackages(tx,orderId,who,groups);
+    const updated=await tx.order.update({where:{id:orderId},data:{updatedAt:new Date()},include:orderInclude});
+    await notifyOrder(tx,orderId,{customer:'Package tracking is available',seller:'Your package is ready to pack'});
+    return updated;
+  });
+}
 export async function transition(orderId:string,who:string,status:OrderStatus,customerOnly=false){
   return serial(tx=>transitionIn(tx,orderId,who,status,customerOnly));
 }
@@ -134,13 +180,17 @@ export async function transitionIn(tx:Prisma.TransactionClient,orderId:string,wh
       const allowed=customerOnly?['PENDING','CONFIRMED']:['PENDING','CONFIRMED','PROCESSING'];
       if(!allowed.includes(order.status) || order.payments.some(p=>p.paidAt||(p.method==='CARD_ONLINE'&&p.attempt>0&&p.status==='UNPAID'))) conflict('Only eligible unpaid orders without an open card session can be cancelled');
       if(order.courierLabelPending||order.deliveryIssue||(order.courierShipmentId||order.trackingNumber)&&!courierVerified) conflict('Resolve the shipment in Shipment tracking before releasing stock');
+      if(order.shipments.some(s=>s.status!=='PENDING'&&s.status!=='READY'))conflict('A parcel has already been dispatched');
       for(const item of [...order.items].sort((a,b)=>a.productId.localeCompare(b.productId))){
         await tx.product.update({where:{id:item.productId},data:{stock:{increment:item.quantity}}});
         await tx.inventoryMovement.create({data:{productId:item.productId,orderId,actorId:who,quantityDelta:item.quantity,reason:'CANCELLATION_RELEASE'}});
       }
     } else if(customerOnly || nextStatus[order.status]!==status) conflict('Invalid order status transition');
+    else if(order.shipments.length&&(status==='SHIPPED'&&order.shipments.some(s=>s.status==='PENDING'||s.status==='READY')||status==='DELIVERED'&&order.shipments.some(s=>s.status!=='DELIVERED')))conflict('Update the individual parcels before advancing this order');
     else if(order.courierLabelPending||order.deliveryIssue||order.courierShipmentId&&!courierVerified) conflict('Resolve or synchronize the shipment in Shipment tracking');
     else if(status==='SHIPPED' && order.payments.some(p=>p.method!=='COD' && !p.paidAt)) conflict('Online payment must be completed before shipping');
+    const groups=status==='PROCESSING'?legacyPackageAmounts(order):null;
+    if(groups)await createLegacyPackages(tx,orderId,who,groups);
     const updated=await tx.order.update({where:{id:orderId},data:{status,...(status==='CANCELLED'?{reservationExpiresAt:null}:{})},include:orderInclude});
     await audit(tx,who,'STATUS_CHANGED','Order',orderId,{from:order.status,to:status});
     await notifyOrder(tx,orderId,{customer:`Order ${status.toLowerCase()}`,seller:`Order ${status.toLowerCase()}`,...(status==='DELIVERED'?{operations:'Order delivered — confirm COD collection'}:status==='CANCELLED'&&customerOnly?{operations:'Customer cancelled an order'}:{})});

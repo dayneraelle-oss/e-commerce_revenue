@@ -1,10 +1,11 @@
 import {Router} from 'express';
-import {audit,db,id,meta,page,paging,param,serial} from '../core';
+import {audit,db,id,meta,page,paging,param,serial,shipmentSelect} from '../core';
 import {couponBody,couponValid} from '../services/vouchers';
 import {z} from 'zod';
 import {actor,guard} from '../middleware/auth';
 import {sellerSettlement} from '../services/settlements';
 import {filters,previousPeriod,windowFor} from '../services/reports';
+import {sellerShipmentAction,updateSellerShipment} from '../services/seller-shipments';
 
 export const seller=Router();
 seller.use(guard('SELLER'));
@@ -68,9 +69,10 @@ seller.get('/summary',async(req,res)=>{
 seller.get('/orders',async(req,res)=>{
   const sellerId=actor(req),q=page.extend({order:id.optional()}).parse(req.query);
   const where={id:q.order,items:{some:{sellerSnapshotId:sellerId,name:q.search?{contains:q.search,mode:'insensitive' as const}:undefined}}};
-  const [orders,total]=await db.$transaction([db.order.findMany({where,...paging(q),orderBy:[{createdAt:'desc'},{id:'desc'}],select:{id:true,status:true,deliveryIssue:true,createdAt:true,items:{where:{sellerSnapshotId:sellerId},select:{name:true,quantity:true,unitPrice:true,discount:true}}}}),db.order.count({where})]);
-  res.json({data:orders.map(o=>({...o,merchandise:o.items.reduce((total,i)=>total+i.quantity*i.unitPrice-i.discount,0)})),meta:meta(q,total)});
+  const [orders,total]=await db.$transaction([db.order.findMany({where,...paging(q),orderBy:[{createdAt:'desc'},{id:'desc'}],select:{id:true,status:true,deliveryIssue:true,createdAt:true,address:true,shipments:{where:{sellerId},select:shipmentSelect},items:{where:{sellerSnapshotId:sellerId},select:{name:true,quantity:true,unitPrice:true,discount:true}}}}),db.order.count({where})]);
+  res.json({data:orders.map(({address,shipments:[shipment],...o})=>({...o,shipment:shipment??null,shippingAddress:o.status==='PROCESSING'&&shipment&&['PENDING','READY'].includes(shipment.status)?address:null,merchandise:o.items.reduce((total,i)=>total+i.quantity*i.unitPrice-i.discount,0)})),meta:meta(q,total)});
 });
+seller.patch('/orders/:id/shipments/:shipmentId',async(req,res)=>res.json({data:await updateSellerShipment(param(req),id.parse(req.params.shipmentId),actor(req),'seller',sellerShipmentAction.parse(req.body))}));
 seller.get('/sales',async(req,res)=>{
   const q=page.parse(req.query),sellerId=actor(req);
   const where={sellerSnapshotId:sellerId,order:{payments:{some:{paidAt:{not:null}}}},name:q.search?{contains:q.search,mode:'insensitive' as const}:undefined};

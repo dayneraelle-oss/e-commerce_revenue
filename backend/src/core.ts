@@ -23,14 +23,15 @@ export const param = (r: Request) => id.parse(r.params.id);
 export const person = {id:true,email:true,name:true,role:true,active:true,createdAt:true} as const;
 export const photoSelect={select:{id:true,updatedAt:true}} as const;
 export const publicProduct = {id:true,sku:true,name:true,description:true,price:true,stock:true,imageUrl:true,videoUrl:true,photo:photoSelect,active:true,categoryId:true,category:{select:{id:true,name:true,active:true}},seller:{select:{id:true,name:true}}} as const;
-export const orderInclude = {items:{include:{returnRequests:{orderBy:{createdAt:'desc' as const}}}},payments:{include:{refunds:{include:{lines:true}}}}} as const;
+export const shipmentSelect={id:true,sellerId:true,sellerName:true,collectAmount:true,status:true,carrier:true,trackingNumber:true,lastLocation:true,locationRecordedAt:true,updatedAt:true} as const;
+export const orderInclude = {items:{include:{returnRequests:{orderBy:{createdAt:'desc' as const}}}},payments:{include:{refunds:{include:{lines:true}}}},shipments:{select:shipmentSelect,orderBy:{ownerKey:'asc'}}} as const;
 type PrivatePayment={idempotencyKey:string;providerSessionId:string|null;pendingRefundKey:string|null;pendingRefundAt:Date|null;pendingRefundDraft:Prisma.JsonValue;pendingProviderRefundId:string|null};
 export function customerPayment<T extends PrivatePayment>(payment:T){
   const {idempotencyKey,providerSessionId,pendingRefundKey,pendingRefundAt,pendingRefundDraft,pendingProviderRefundId,...safe}=payment;return safe;
 }
-export function customerOrder<T extends {items: {unitCost:number;unitCostKnown:boolean;sellerSnapshotId:string|null;sellerCommissionBps:number}[];checkoutKey:string;checkoutFingerprint:string;courierShipmentId:string|null;courierLabelUrl:string|null;payments:PrivatePayment[]}>(order:T) {
-  const {checkoutKey,checkoutFingerprint,courierShipmentId,courierLabelUrl,items,payments,...rest}=order;
-  return {...rest,items:items.map(({unitCost,unitCostKnown,sellerSnapshotId,sellerCommissionBps,...item})=>item),payments:payments.map(customerPayment)};
+export function customerOrder<T extends {items: {name:string;quantity:number;unitCost:number;unitCostKnown:boolean;sellerSnapshotId:string|null;sellerCommissionBps:number}[];shipments:Prisma.OrderShipmentGetPayload<{select:typeof shipmentSelect}>[];checkoutKey:string;checkoutFingerprint:string;courierShipmentId:string|null;courierLabelUrl:string|null;payments:PrivatePayment[]}>(order:T) {
+  const {checkoutKey,checkoutFingerprint,courierShipmentId,courierLabelUrl,items,payments,shipments,...rest}=order;
+  return {...rest,shipments:shipments.map(({sellerId,...shipment})=>({...shipment,items:items.filter(item=>item.sellerSnapshotId===sellerId).map(({name,quantity})=>({name,quantity}))})),items:items.map(({unitCost,unitCostKnown,sellerSnapshotId,sellerCommissionBps,...item})=>item),payments:payments.map(customerPayment)};
 }
 export async function serial<T>(fn:(tx:Prisma.TransactionClient)=>Promise<T>):Promise<T> {
   for(let attempt=0;;attempt++){

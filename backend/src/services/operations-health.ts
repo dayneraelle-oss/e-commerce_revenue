@@ -17,7 +17,7 @@ export async function operationsHealth(){
     db.payment.count({where:{method:'COD',paidAt:null,order:{status:'DELIVERED',updatedAt:{lt:hours(24)}}}}),
     db.payment.count({where:{method:'COD',paidAt:{lt:hours(168)},remittance:{is:null}}}),
     db.notificationDelivery.count({where:{channel:{in:channels},sentAt:null,OR:[{attempts:{gte:6}},{notification:{createdAt:{lt:hours(2)}}}]}}),
-    db.order.count({where:{status:{in:['PROCESSING','SHIPPED']},OR:[{deliveryIssue:{not:null}},{courierStatus:{in:['EXCEPTION','SYNC_FAILED']}},{courierLabelPending:true,updatedAt:{lt:hours(1)}}]}}),
+    db.order.count({where:{status:{in:['PROCESSING','SHIPPED']},OR:[{deliveryIssue:{not:null}},{courierStatus:{in:['EXCEPTION','SYNC_FAILED']}},{courierLabelPending:true,updatedAt:{lt:hours(1)}},{shipments:{some:{status:{in:['FAILED','REFUSED','RETURNING','RETURNED']}}}}]}}),
     db.order.count({where:{courierShipmentId:{not:null},status:{in:['PROCESSING','SHIPPED']},OR:[{courierCheckedAt:{lt:hours(2)}},{courierCheckedAt:null,updatedAt:{lt:hours(2)}}]}}),
   ]);
   return {unpaidDelivered,overdueRemittances,deliveryFailures,courierExceptions,staleCourierUpdates};

@@ -57,7 +57,7 @@ export function CustomerDashboard(){
 export function TrackOrder(){
   const navigate=useNavigate(),[tracking,setTracking]=useState(''),[error,setError]=useState('');
   const orders=useQuery({queryKey:['orders','tracking'],queryFn:()=>get<Order[]>('/orders?limit=20')});
-  return <><h1>Track Your Order</h1><Panel title="Look up an order" icon="pin" link={['/orders','Order history']}><form className="se-track-form" onSubmit={e=>{
+  return <><h1>Track Your Order</h1><Panel title="Look up an order" icon="pin" link={['/orders','Order history']}><p>Open an order to see its delivery progress and the last reported location of each package, when available.</p><form className="se-track-form" onSubmit={e=>{
     e.preventDefault();const id=tracking.trim().replace(/^#/,'').toLowerCase();
     const match=orders.data?.filter(o=>o.id.startsWith(id));
     if(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))navigate(`/orders/${id}`);

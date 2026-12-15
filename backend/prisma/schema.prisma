@@ -202,6 +202,7 @@ model Order {
   couponId String? @db.Uuid
   coupon Coupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)
   items OrderItem[]
+  shipments OrderShipment[]
   payments Payment[]
   salesInvoice SalesInvoice?
   notifications Notification[]
@@ -214,6 +215,35 @@ model Order {
   @@index([couponId])
   @@index([reservationExpiresAt])
   @@index([trackingNumber])
+}
+
+enum ShipmentStatus {
+  PENDING
+  READY
+  SHIPPED
+  DELIVERED
+  FAILED
+  REFUSED
+  RETURNING
+  RETURNED
+}
+
+model OrderShipment {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @db.Uuid
+  order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
+  ownerKey String
+  sellerId String? @db.Uuid
+  sellerName String
+  collectAmount Int
+  status ShipmentStatus @default(PENDING)
+  carrier String?
+  trackingNumber String?
+  lastLocation String?
+  locationRecordedAt DateTime?
+  updatedAt DateTime @updatedAt
+  @@unique([orderId,ownerKey])
+  @@index([sellerId])
 }
 
 model InvoiceIssuer {

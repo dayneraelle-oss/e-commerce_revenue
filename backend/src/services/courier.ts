@@ -26,7 +26,8 @@ export async function checkCourierShipment(shipmentId:string){
 export async function labelShipment(orderId:string,operator:string){
   if(!config())throw new Problem(503,'COURIER_DISABLED','Configure the COD courier gateway first');
   const o=await serial(async tx=>{
-    const order=await tx.order.findUnique({where:{id:orderId},include:{payments:true}});if(!order)missing();
+    const order=await tx.order.findUnique({where:{id:orderId},include:{payments:true,_count:{select:{shipments:true}}}});if(!order)missing();
+    if(order._count.shipments)conflict('Use individual package tracking for this order');
     if(order.status!=='PROCESSING'||order.deliveryIssue||!order.payments.some(p=>p.method==='COD'&&!p.paidAt))conflict('Prepare a processing COD order first');
     if(!order.courierShipmentId){
       if(order.trackingNumber)conflict('Remove the existing shipment before requesting a new label');
@@ -75,7 +76,8 @@ export const shipmentAction=z.discriminatedUnion('action',[
 ]);
 
 export async function manageShipment(orderId:string,operator:string,input:z.infer<typeof shipmentAction>){
-  const existing=await db.order.findUnique({where:{id:orderId}});if(!existing)missing();
+  const existing=await db.order.findUnique({where:{id:orderId},include:{_count:{select:{shipments:true}}}});if(!existing)missing();
+  if(existing._count.shipments)conflict('Use individual package tracking for this order');
   if(existing.status==='CANCELLED'&&((input.action==='VOID'&&existing.courierStatus==='VOIDED')||(input.action==='RECEIVE'&&existing.deliveryIssue==='RETURNED')))return existing;
   if(existing.courierLabelPending)conflict('Resolve the pending label request before changing the shipment');
   if(input.action==='VOID'&&(existing.status!=='PROCESSING'||!existing.trackingNumber||existing.deliveryIssue||existing.courierShipmentId&&!['LABEL_CREATED','VOIDED'].includes(existing.courierStatus??'')))conflict('Only an undispatched shipment can be voided');

@@ -17,7 +17,9 @@ export type Quote={subtotal:number;discount:number;shipping:number;tax:number;to
 export type ReturnRequest={id:string;orderItemId:string;quantity:number;reason:string;status:'REQUESTED'|'APPROVED'|'REJECTED'|'COMPLETED';decisionNote:string|null};
 export type Refund={id:string;amount:number;reason:string;merchandise:number;shipping:number;tax:number;refundedAt:string;lines:{orderItemId:string;amount:number;resalableQuantity:number}[]};
 export type Payment={id:string;method:Method;status:string;amount:number;paidAt:string|null;attempt:number;refunds:Refund[]};
-export type Order={id:string;status:Status;total:number;subtotal:number;discount:number;shipping:number;tax:number;createdAt:string;address:Address;carrier:string|null;trackingNumber:string|null;reservationExpiresAt:string|null;deliveryIssue:'FAILED'|'REFUSED'|'RETURNING'|'RETURNED'|null;items:{id:string;name:string;sku:string;quantity:number;unitPrice:number;discount:number;returnRequests:ReturnRequest[]}[];payments:Payment[];customer?:User};
+export type PackageStatus='PENDING'|'READY'|'SHIPPED'|'DELIVERED'|'FAILED'|'REFUSED'|'RETURNING'|'RETURNED';
+export type OrderPackage={id:string;sellerId?:string|null;sellerName:string;collectAmount:number;status:PackageStatus;carrier:string|null;trackingNumber:string|null;lastLocation?:string|null;locationRecordedAt?:string|null;updatedAt:string;items?:{name:string;quantity:number}[]};
+export type Order={id:string;status:Status;total:number;subtotal:number;discount:number;shipping:number;tax:number;createdAt:string;address:Address;carrier:string|null;trackingNumber:string|null;reservationExpiresAt:string|null;deliveryIssue:'FAILED'|'REFUSED'|'RETURNING'|'RETURNED'|null;shipments?:OrderPackage[];items:{id:string;name:string;sku:string;quantity:number;unitPrice:number;discount:number;returnRequests:ReturnRequest[]}[];payments:Payment[];customer?:User};
 type Envelope<T>={data:T;meta?:Page};
 // Local requests go through the Vite proxy, even when an old .env points to the legacy API.
 export const apiBase=import.meta.env.DEV?'/api/v1':(import.meta.env.VITE_API_URL||'').trim().replace(/\/+$/,'').replace(/\/api(?:\/v1)?$/,'')+'/api/v1';
