@@ -5,10 +5,22 @@ Base path: `/api/v1`. The authoritative [OpenAPI 3.0 specification](../backend/s
 | Area | Routes (relative to base) |
 | --- | --- |
 | Public | `GET /health`, `/products`, `/products/:id`, `/categories` |
-| Authentication | `POST /auth/register` (customer or seller email and password), `/auth/google` (Google sign-in and signup), `/auth/login`, `/auth/logout`; `GET /auth/me`; `PATCH /auth/password` |
+| Authentication | `POST /auth/register` (customer or seller email and password), `/auth/google` (Google sign-in and signup), `/auth/login`, `/auth/logout`; `GET /auth/session` (returns `data: null` when signed out), `GET /auth/me` (requires sign-in); `PATCH /auth/password` |
 | Customer | Cart, checkout, orders, addresses, and notifications. |
 | Staff and administrators | Product, category, inventory, expense, fulfillment, and recorded sale operations. |
 | Administrators | Customer account status, users, refunds, coupons, audit logs, transactions, and financial reports. |
+
+### Public catalog
+
+Public product reads include `videoUrl` (nullable) and `seller` (`{id, name}` or `null` for store-managed listings). `GET /products?sellerId=<uuid>` returns only that seller's published products in active categories. Product management accepts an optional direct HTTPS `videoUrl`; send `null` to clear it. Only the public display name and ID are exposed for the seller.
+
+`GET /vouchers` lists active, unexpired seller vouchers with redemptions available. Filter by `sellerId` to browse one storefront. Sellers list and create their own vouchers with `GET` and `POST /seller/vouchers`, then edit or deactivate them with `PATCH /seller/vouchers/:id`. Codes are case-insensitive and globally unique. `FIXED` values use centavos; `PERCENT` values use whole percentages. Pass one `couponCode` to checkout; it discounts only the issuing seller's merchandise when seller-owned.
+
+Sellers read and update their own flat fee with `GET` and `PUT /seller/shipping-settings`. Send `shippingFee` in centavos (`0` for free or `null` to use platform shipping). Cart estimates and checkout sum custom fees once per seller, plus one platform fee for any remaining merchandise. The platform fee uses the postal-code rate when available; COD coverage rules still apply to the entire order.
+
+`GET /admin/users` returns `signedIn` for each account. Filter by `signedIn=true` or `signedIn=false`. This indicates a valid, unexpired session for an enabled account, not live presence.
+
+A Super Admin can update another account with `PATCH /admin/users/:id` by sending `name` and `active`. Deactivation revokes all sessions, and changes are recorded in the audit log. Role changes use the separate `/admin/users/:id/role` endpoint.
 
 ### Revenue operations
 

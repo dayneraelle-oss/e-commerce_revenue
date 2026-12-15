@@ -3,6 +3,7 @@ import {rateLimit} from 'express-rate-limit';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {audit,conflict,db,id,meta,method,missing,money,orderInclude,page,paging,param,person,positiveMoney,serial,status,text,photoSelect,Problem} from '../core';
+import {couponBody,couponValid} from '../services/vouchers';
 import {actor,guard,isAdminRole} from '../middleware/auth';
 import {businessSettings,capture,checkoutKey,refund,refundBody,transition} from '../services/commerce';
 import {decideReturn,returnDecision} from '../services/returns';
@@ -37,16 +38,14 @@ async function checkSeller(tx:Prisma.TransactionClient,sellerId:string|null|unde
 async function findManagedProduct(tx:Prisma.TransactionClient,req:Request){
   const product=await tx.product.findFirst({where:{id:param(req),...sellerScope(req)}});if(!product) missing();return product;
 }
-const url=z.string().max(2048).url().refine(v=>{const u=new URL(v);return u.protocol==='https:' && !u.username && !u.password;},'Use an HTTPS image URL without credentials');
-export const productBody=z.object({name:text,sku:text.transform(x=>x.toUpperCase()),description:z.string().trim().max(4000).default(''),categoryId:id,price:money,cost:money,imageUrl:url.nullable().default(null),active:z.boolean().default(true)}).strict();
+const httpsMediaUrl=(kind:'image'|'video')=>z.string().trim().max(2048).refine(v=>{
+  try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}
+},`Use an HTTPS ${kind} URL without credentials`);
+export const productBody=z.object({name:text,sku:text.transform(x=>x.toUpperCase()),description:z.string().trim().max(4000).default(''),categoryId:id,price:money,cost:money,imageUrl:httpsMediaUrl('image').nullable().default(null),videoUrl:httpsMediaUrl('video').nullable().optional(),active:z.boolean().default(true)}).strict();
 const catalogInput=productBody.extend({sellerId:id.nullable().optional()});
 const sellerCatalogInput=catalogInput.omit({cost:true,imageUrl:true});
 const categoryBody=z.object({name:text,active:z.boolean().default(true)}).strict();
 const expenseBody=z.object({category:text,amount:positiveMoney,description:text,incurredAt:z.string().datetime({offset:true}).transform(s=>new Date(s))}).strict();
-const couponBody=z.object({code:z.string().trim().regex(/^[\w-]{2,40}$/).transform(v=>v.toUpperCase()),type:z.enum(['FIXED','PERCENT']),value:positiveMoney,expiry:z.string().datetime({offset:true}).transform(s=>new Date(s)),usageLimit:z.number().int().min(1).max(1_000_000).nullable().default(null),active:z.boolean().default(true)}).strict();
-const couponValid=(v:{type:'FIXED'|'PERCENT';value:number;usageLimit:number|null;used?:number})=>{
-  if(v.type==='PERCENT' && v.value>100 || v.usageLimit!==null && v.usageLimit<(v.used??0)) conflict('Invalid coupon value or usage limit');
-};
 const contains=(v:string)=>({contains:v,mode:'insensitive' as const});
 const activeFilter=z.enum(['true','false']).transform(v=>v==='true').optional();
 async function list<T>(res:Response,q:z.infer<typeof page>, rows:Prisma.PrismaPromise<T[]>,count:Prisma.PrismaPromise<number>){
@@ -219,9 +218,32 @@ admin.get('/inventory/movements',async(req,res)=>{
 });
 const role=z.enum(['CUSTOMER','SELLER','STAFF','ADMIN','SUPER_ADMIN']);
 admin.get('/users',async(req,res)=>{
-  const q=page.extend({role:role.optional()}).parse(req.query);
-  const where:Prisma.UserWhereInput={role:q.role,OR:q.search?[{email:contains(q.search)},{name:contains(q.search)}]:undefined};
-  await list(res,q,db.user.findMany({where,select:person,orderBy:[{createdAt:'desc'},{id:'desc'}],...paging(q)}),db.user.count({where}));
+  const q=page.extend({role:role.optional(),signedIn:z.enum(['true','false']).optional()}).parse(req.query);
+  const validSession:Prisma.SessionWhereInput={expiresAt:{gt:new Date()},OR:[{mfaVerified:true},{user:{mfa:{is:null}}}]};
+  const signedIn:Prisma.UserWhereInput={active:true,sessions:{some:validSession}};
+  const where:Prisma.UserWhereInput={role:q.role,OR:q.search?[{email:contains(q.search)},{name:contains(q.search)}]:undefined,
+    AND:q.signedIn==='true'?signedIn:q.signedIn==='false'?{NOT:signedIn}:undefined};
+  const [rows,total]=await db.$transaction([
+    db.user.findMany({where,select:{...person,sessions:{where:validSession,take:1,select:{expiresAt:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}],...paging(q)}),
+    db.user.count({where}),
+  ]);
+  res.json({data:rows.map(({sessions,...user})=>({...user,signedIn:user.active&&sessions.length>0})),meta:meta(q,total)});
+});
+admin.patch('/users/:id',guard('SUPER_ADMIN'),async(req,res)=>{
+  const input=z.object({name:text,active:z.boolean()}).strict().parse(req.body);
+  const operatorId=actor(req),target=param(req);
+  if(operatorId===target) conflict('Use your profile to update your own account');
+  const data=await serial(async tx=>{
+    const operator=await tx.user.findFirst({where:{id:operatorId,active:true,role:'SUPER_ADMIN'},select:{id:true}});
+    if(!operator) throw new Problem(403,'FORBIDDEN','Super administrator access is required');
+    const current=await tx.user.findUniqueOrThrow({where:{id:target},select:person});
+    if(current.name===input.name&&current.active===input.active)return current;
+    const updated=await tx.user.update({where:{id:target},data:{...input,...(!input.active?{resetTokenHash:null,resetExpiresAt:null}:{})},select:person});
+    if(!input.active) await tx.session.deleteMany({where:{userId:target}});
+    await audit(tx,operatorId,'USER_ACCOUNT_UPDATED','User',target,{nameChanged:current.name!==input.name,previousActive:current.active,active:input.active});
+    return updated;
+  });
+  res.json({data});
 });
 admin.patch('/users/:id/role',async(req,res)=>{
   const data=z.object({role}).strict().parse(req.body),target=param(req);
@@ -323,7 +345,7 @@ admin.patch('/expenses/:id',(req,res)=>audited(req,res,'Expense','UPDATED',tx=>t
 admin.delete('/expenses/:id',(req,res)=>audited(req,res,'Expense','VOIDED',tx=>tx.expense.update({where:{id:param(req),voidedAt:null},data:{voidedAt:new Date()}})));
 admin.get('/coupons',async(req,res)=>{
   const q=page.extend({active:activeFilter}).parse(req.query);
-  const where={active:q.active,code:q.search?contains(q.search):undefined};
+  const where={sellerId:null,active:q.active,code:q.search?contains(q.search):undefined};
   await list(res,q,db.coupon.findMany({where,orderBy:{code:'asc'},...paging(q)}),db.coupon.count({where}));
 });
 admin.post('/coupons',(req,res)=>{
@@ -333,11 +355,11 @@ admin.post('/coupons',(req,res)=>{
 admin.patch('/coupons/:id',(req,res)=>{
   const data=couponBody.partial().parse(req.body);
   return audited(req,res,'Coupon','UPDATED',async tx=>{
-    const current=await tx.coupon.findUniqueOrThrow({where:{id:param(req)}});couponValid({...current,...data});
+    const current=await tx.coupon.findUniqueOrThrow({where:{id:param(req),sellerId:null}});couponValid({...current,...data});
     return tx.coupon.update({where:{id:current.id},data});
   });
 });
-admin.delete('/coupons/:id',(req,res)=>audited(req,res,'Coupon','ARCHIVED',tx=>tx.coupon.update({where:{id:param(req)},data:{active:false}})));
+admin.delete('/coupons/:id',(req,res)=>audited(req,res,'Coupon','ARCHIVED',tx=>tx.coupon.update({where:{id:param(req),sellerId:null},data:{active:false}})));
 admin.get('/audit-logs',async(req,res)=>{
   const q=page.parse(req.query);
   const where:Prisma.AuditLogWhereInput={OR:q.search?[{action:contains(q.search)},{entityType:contains(q.search)}]:undefined};

@@ -16,6 +16,14 @@ export async function businessSettings(tx:Prisma.TransactionClient=db){
   const defaults=settings();
   return saved??{name:'Revenue Store',shippingFee:defaults.shipping,taxBps:defaults.taxBps,requireCodCoverage:false};
 }
+export async function orderShipping(tx:Prisma.TransactionClient,productSellerIds:readonly (string|null)[],fallbackFee:number){
+  const owners=new Set(productSellerIds);
+  if(!owners.size)return 0;
+  const sellerIds=[...owners].filter(id=>id!==null);
+  const sellers=sellerIds.length?await tx.user.findMany({where:{id:{in:sellerIds},role:'SELLER',active:true,sellerShippingFee:{not:null}},select:{sellerShippingFee:true}}):[];
+  // Charge each configured seller once; all remaining merchandise shares the platform fee.
+  return sellers.reduce((fee,seller)=>fee+(seller.sellerShippingFee??0),sellers.length<owners.size?fallbackFee:0);
+}
 export const address=z.object({recipient:text,street:text,city:text,province:text,postalCode:z.string().trim().regex(/^\d{4}$/),phone:z.string().trim().regex(/^[+\d][\d ()-]{6,19}$/)}).strict();
 export const checkoutBody=z.object({address,method:z.literal('COD'),couponCode:z.string().trim().min(1).max(40).transform(v=>v.toUpperCase()).optional()}).strict();
 export const orderPlacementBody=checkoutBody.extend({quoteToken:z.string().regex(/^[a-f0-9]{64}$/)});
@@ -51,23 +59,28 @@ async function priceCart(tx:Prisma.TransactionClient,customerId:string,input:Che
   const subtotal=amounts.reduce((a,b)=>a+b,0);
   if(subtotal>1_000_000_000) conflict('Order exceeds the checkout amount limit');
   let discount=0;let couponId:string|undefined;
+  let eligibleAmounts=amounts;
   if(input.couponCode){
-    const coupon=await tx.coupon.findUnique({where:{code:input.couponCode}});
-    if(!coupon?.active || coupon.expiry<=new Date() || (coupon.usageLimit!==null && coupon.used>=coupon.usageLimit)) conflict('Coupon is unavailable or has reached its usage limit');
-    discount=coupon.type==='FIXED'?Math.min(subtotal,coupon.value):Math.floor(subtotal*coupon.value/100);
+    const coupon=await tx.coupon.findUnique({where:{code:input.couponCode},include:{seller:{select:{active:true,role:true}}}});
+    if(!coupon?.active || coupon.expiry<=new Date() || (coupon.usageLimit!==null && coupon.used>=coupon.usageLimit) || (coupon.sellerId&&(!coupon.seller?.active||coupon.seller.role!=='SELLER'))) conflict('Coupon is unavailable or has reached its usage limit');
+    if(coupon.sellerId) eligibleAmounts=amounts.map((amount,index)=>cart.items[index].product.sellerId===coupon.sellerId?amount:0);
+    const eligibleSubtotal=eligibleAmounts.reduce((a,b)=>a+b,0);
+    if(coupon.sellerId&&!eligibleSubtotal) conflict('This voucher only applies to eligible items from its seller');
+    discount=coupon.type==='FIXED'?Math.min(eligibleSubtotal,coupon.value):Math.floor(eligibleSubtotal*coupon.value/100);
     couponId=coupon.id;
   }
   const {shippingFee,taxBps,requireCodCoverage}=await businessSettings(tx),net=subtotal-discount;
   const zone=await tx.codDeliveryZone.findUnique({where:{postalCode:input.address.postalCode}});
   if(zone?.enabled===false||requireCodCoverage&&!zone)throw new Problem(409,'COD_AREA_UNAVAILABLE','Cash on delivery is not available for this postal code');
-  const shipping=zone?.shippingFee??shippingFee;
+  const shipping=await orderShipping(tx,cart.items.map(i=>i.product.sellerId),zone?.shippingFee??shippingFee);
   const tax=Math.floor((net*taxBps+5000)/10000);
   const total=net+shipping+tax;
+  if(total>2_147_483_647)conflict('Order exceeds the checkout amount limit');
   const quote={subtotal,discount,shipping,tax,total,currency:'PHP'};
-  return {cart,quote,shares:allocate(discount,amounts),couponId};
+  return {cart,quote,shares:allocate(discount,eligibleAmounts),couponId};
 }
 function quoteSignature(userId:string,input:CheckoutInput,priced:Awaited<ReturnType<typeof priceCart>>){
-  return createHmac('sha256',sessionSecret()).update(JSON.stringify([userId,input,priced.quote,priced.couponId,priced.cart.items.map(i=>[i.productId,i.quantity,i.product.price])])).digest('hex');
+  return createHmac('sha256',sessionSecret()).update(JSON.stringify([userId,input,priced.quote,priced.couponId,priced.shares,priced.cart.items.map(i=>[i.productId,i.quantity,i.product.price,i.product.sellerId])])).digest('hex');
 }
 export async function quoteCheckout(userId:string,input:CheckoutInput,lines?:ManualLines){
   return serial(async tx=>{const priced=await priceCart(tx,userId,input,lines);return {...priced.quote,quoteToken:quoteSignature(userId,input,priced)};});

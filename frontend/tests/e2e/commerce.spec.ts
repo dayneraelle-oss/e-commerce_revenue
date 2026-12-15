@@ -3,10 +3,11 @@ import {randomUUID} from 'node:crypto';
 
 test('a signed-out seller URL opens sign-in through the local API proxy',async({page},info)=>{
   test.skip(info.project.name!=='desktop','Desktop role entry check');
-  const session=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/auth/me');
+  const session=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/auth/session');
   await page.goto('/seller');
   const response=await session;
-  expect(response.status()).toBe(401);
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({data:null});
   expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin);
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
@@ -141,7 +142,7 @@ test('seller uploads a stocked listing and customer orders it',async({page},info
   await page.locator('summary[aria-label="Account menu"]').click();
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('link',{name:'Sign in',exact:true})).toBeVisible();
-  await signIn('customer@example.test','Local-demo-only-123!');
+  await signIn('shopper@example.test','Local-demo-only-123!');
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('heading',{name:'Shop Smarter with ShopEase'}),`Browser errors: ${uncaught.join('; ')}`).toBeVisible({timeout:12000});
   await page.getByRole('link',{name:'Shop',exact:true}).click();
@@ -151,11 +152,13 @@ test('seller uploads a stocked listing and customer orders it',async({page},info
   await expect(page.getByText('Updated by the seller')).toBeVisible();
   await expect(page.getByRole('img',{name,exact:true})).toHaveJSProperty('complete',true);
   expect(await page.getByRole('img',{name,exact:true}).evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  await page.getByRole('button',{name:'Add to cart'}).click();
-  await page.getByRole('link',{name:'View cart'}).click();
-  await page.getByRole('link',{name:'Continue to checkout'}).click();
+  await page.getByRole('button',{name:'Order now',exact:true}).click();
+  await expect(page).toHaveURL(/\/checkout$/);
+  await expect(page.getByRole('listitem').filter({hasText:`${name} × 1`})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Place order'})).toBeDisabled();
   for(const [label,value] of [['Recipient','Test buyer'],['Street address','2 Test Street'],['City / municipality','Manila'],['Province','Metro Manila'],['Postal code','1000'],['Phone','09170000000']]) await page.getByLabel(label,{exact:true}).fill(value);
   await page.getByRole('button',{name:'Review total'}).click();
+  await expect(page.getByRole('button',{name:'Place order'})).toBeEnabled();
   await page.getByRole('button',{name:'Place order'}).click();
   await expect(page.getByText('Order receipt · Not a tax invoice')).toBeVisible();
   await expect(page.getByText('Cash on delivery · UNPAID')).toBeVisible();
@@ -190,9 +193,7 @@ test('mobile customer signs in, shops, reloads cart, checks out and opens a rece
     await mug.getByRole('button',{name:'Update',exact:true}).click();
     expect((await updated).ok()).toBe(true);
   }
-  await page.goto('/dashboard');
-  await expect(page.getByRole('link',{name:'Order now'})).toHaveAttribute('href','/checkout');
-  await page.getByRole('link',{name:'Order now'}).click();
+  await page.getByRole('link',{name:'Continue to checkout'}).click();
   await page.getByLabel('Use a saved address').selectOption({label:`${recipient} — 1 Test Street`});
   await expect(page.getByLabel('Postal code',{exact:true})).toHaveValue('1000');
   await page.getByLabel('Discount code (optional)').fill('WELCOME10');
@@ -227,7 +228,7 @@ test('admin reloads a report and downloads filtered CSV',async({page},info)=>{
   await page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'Reports',exact:true}).click();
   await expect(page).toHaveURL(/\/admin\/reports$/);
   await expect(page.getByRole('heading',{name:'Financial reports'})).toBeVisible();
-  const sessionReload=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/auth/me');
+  const sessionReload=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/auth/session');
   await page.reload();
   expect((await sessionReload).status()).toBe(200);
   await expect(page.getByRole('heading',{name:'Financial reports'})).toBeVisible({timeout:15000});

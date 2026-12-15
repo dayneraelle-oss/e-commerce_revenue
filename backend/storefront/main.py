@@ -51,11 +51,16 @@ async def lifespan(app):
     process = None
     logs = None
     try:
-        worker = BACKEND / "dist" / "src" / "server.js"
-        if not worker.is_file():
-            raise RuntimeError("Build the compatibility API first: npm run build")
+        if os.getenv("NODE_ENV") == "production":
+            worker = BACKEND / "dist" / "src" / "server.js"
+            if not worker.is_file():
+                raise RuntimeError("Build the compatibility API first: npm run build")
+            command = ("node", str(worker))
+        else:
+            # A stale dist build can silently return 404s for newly added routes.
+            command = ("node", "--import", "tsx", str(BACKEND / "src" / "server.ts"))
         process = await asyncio.create_subprocess_exec(
-            "node", str(worker), cwd=BACKEND, stdout=asyncio.subprocess.PIPE,
+            *command, cwd=BACKEND, stdout=asyncio.subprocess.PIPE,
             env={**os.environ, "PORT": "0", "ERD_BIND_HOST": "127.0.0.1", "TRUST_PROXY_HOPS": "1"},
         )
         # dotenv and Node libraries can emit startup messages before the listener is ready.

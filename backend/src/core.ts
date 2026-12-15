@@ -22,7 +22,7 @@ export const meta = (p: z.infer<typeof page>, total: number) => ({page:p.page,li
 export const param = (r: Request) => id.parse(r.params.id);
 export const person = {id:true,email:true,name:true,role:true,active:true,createdAt:true} as const;
 export const photoSelect={select:{id:true,updatedAt:true}} as const;
-export const publicProduct = {id:true,sku:true,name:true,description:true,price:true,stock:true,imageUrl:true,photo:photoSelect,active:true,categoryId:true,category:{select:{id:true,name:true,active:true}}} as const;
+export const publicProduct = {id:true,sku:true,name:true,description:true,price:true,stock:true,imageUrl:true,videoUrl:true,photo:photoSelect,active:true,categoryId:true,category:{select:{id:true,name:true,active:true}},seller:{select:{id:true,name:true}}} as const;
 export const orderInclude = {items:{include:{returnRequests:{orderBy:{createdAt:'desc' as const}}}},payments:{include:{refunds:{include:{lines:true}}}}} as const;
 type PrivatePayment={idempotencyKey:string;providerSessionId:string|null;pendingRefundKey:string|null;pendingRefundAt:Date|null;pendingRefundDraft:Prisma.JsonValue;pendingProviderRefundId:string|null};
 export function customerPayment<T extends PrivatePayment>(payment:T){

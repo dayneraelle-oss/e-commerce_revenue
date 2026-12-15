@@ -1,0 +1,15 @@
+.discovery { max-width: 37rem; margin-inline: auto; }
+.discovery-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .5rem 1rem; margin-bottom: 1rem; }
+.discovery-header :is(h1,p) { margin-block: .25rem; }
+.discovery-feed { block-size: min(44rem, 72vh); block-size: min(44rem, 72dvh); overflow-y: auto; scroll-snap-type: y proximity; border-radius: 1rem; background: #151525; }
+.discovery-post { min-block-size: 100%; display: grid; grid-template-rows: minmax(10rem, 1fr) auto; scroll-snap-align: start; color: #fff; background: #151525; }
+.discovery-post + .discovery-post { border-top: 2px solid #4c4c63; }
+.discovery-media { position: relative; display: grid; place-items: center; background: #090913; }
+.discovery-media :is(video,img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.discovery-media > span { font-size: 4rem; }
+.discovery-info { padding: .75rem 1rem 1rem; overflow-wrap: anywhere; }
+.discovery-info :is(h2,p) { margin-block: .35rem; }
+.discovery-info :is(h2 a,.sold-by a,[role="status"] a) { color: #fff; text-decoration: underline; }
+.discovery-info .badge { margin-inline-start: .35rem; color: #151525; background: #ededff; }
+.discovery-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .discovery-feed { scroll-snap-type: none; } }

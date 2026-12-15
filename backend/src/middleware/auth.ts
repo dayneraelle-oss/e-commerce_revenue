@@ -167,7 +167,11 @@ auth.post('/link-google',guard(),async(req,res)=>{
   });
   res.json({data:null});
 });
-auth.get('/me',guard(),(req,res)=>res.json({data:{user:req.identity,csrfToken:csrf(req.sessionToken!),demoPaymentsEnabled:demoEnabled(),cardPaymentsEnabled:cardEnabled()}}));
+function currentSession(req:Request){
+  return req.identity&&req.sessionToken?{user:req.identity,csrfToken:csrf(req.sessionToken),demoPaymentsEnabled:demoEnabled(),cardPaymentsEnabled:cardEnabled()}:null;
+}
+auth.get('/session',(req,res)=>res.json({data:currentSession(req)}));
+auth.get('/me',guard(),(req,res)=>res.json({data:currentSession(req)}));
 auth.get('/order-alerts',guard('CUSTOMER'),async(req,res)=>{
   const settings=await db.user.findUniqueOrThrow({where:{id:actor(req)},select:{orderSmsOptIn:true}});
   res.json({data:{...settings,emailAvailable:emailConfigured('order'),smsAvailable:!!(process.env.TWILIO_ACCOUNT_SID?.trim()&&process.env.TWILIO_AUTH_TOKEN?.trim()&&process.env.TWILIO_FROM?.trim())}});

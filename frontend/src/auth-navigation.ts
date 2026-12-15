@@ -17,6 +17,6 @@ export function requestedPage(state:unknown):string|undefined{
 export function afterSignIn(role:Role,state:unknown){
   const target=requestedPage(state);
   const area=target?.split(/[/?#]/)[1];
-  const permitted=area==='admin'?['STAFF','ADMIN','SUPER_ADMIN'].includes(role):area==='seller'?role==='SELLER':area&&['dashboard','saved','cart','checkout','orders'].includes(area)?role==='CUSTOMER':true;
+  const permitted=area==='admin'?['STAFF','ADMIN','SUPER_ADMIN'].includes(role):area==='seller'?role==='SELLER':area&&['dashboard','saved','cart','checkout','orders','track-order','spending'].includes(area)?role==='CUSTOMER':true;
   return target&&permitted?target:homeForRole(role);
 }

@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {type Prisma} from '@prisma/client';
 import {conflict,customerOrder,customerPayment,db,id,meta,missing,orderInclude,page,paging,param,publicProduct,quantity,serial,status} from '../core';
 import {actor,guard,isAdminRole} from '../middleware/auth';
-import {address,businessSettings,checkout,checkoutBody,checkoutKey,orderPlacementBody,quoteCheckout,transition} from '../services/commerce';
+import {address,businessSettings,checkout,checkoutBody,checkoutKey,orderPlacementBody,orderShipping,quoteCheckout,transition} from '../services/commerce';
 import {requestReturn,returnInput} from '../services/returns';
 
 export const shop=Router();
@@ -14,9 +14,17 @@ shop.get('/products/:id/photo',async(req,res)=>{
   res.set('Cross-Origin-Resource-Policy','cross-origin').type('image/webp').send(Buffer.from(photo.bytes));
 });
 shop.get('/categories',async(_req,res)=>res.json({data:await db.category.findMany({where:{active:true},orderBy:{name:'asc'}})}));
+shop.get('/vouchers',async(req,res)=>{
+  const q=page.extend({sellerId:id.optional()}).parse(req.query);
+  const where:Prisma.CouponWhereInput={active:true,expiry:{gt:new Date()},sellerId:q.sellerId,
+    seller:{role:'SELLER',active:true,products:{some:{active:true,stock:{gt:0},category:{active:true}}}},
+    OR:[{usageLimit:null},{usageLimit:{gt:db.coupon.fields.used}}]};
+  const [data,total]=await db.$transaction([db.coupon.findMany({where,orderBy:[{createdAt:'desc'},{id:'asc'}],...paging(q),select:{id:true,code:true,type:true,value:true,expiry:true,seller:{select:{id:true,name:true}}}}),db.coupon.count({where})]);
+  res.json({data,meta:meta(q,total)});
+});
 shop.get('/products',async(req,res)=>{
-  const q=page.extend({categoryId:id.optional(),sort:z.enum(['newest','price_asc','price_desc']).default('newest')}).parse(req.query);
-  const where:Prisma.ProductWhereInput={active:true,category:{active:true},categoryId:q.categoryId,OR:q.search?[{name:{contains:q.search,mode:'insensitive'}},{sku:{contains:q.search,mode:'insensitive'}}]:undefined};
+  const q=page.extend({categoryId:id.optional(),sellerId:id.optional(),sort:z.enum(['newest','price_asc','price_desc']).default('newest')}).parse(req.query);
+  const where:Prisma.ProductWhereInput={active:true,category:{active:true},categoryId:q.categoryId,sellerId:q.sellerId,OR:q.search?[{name:{contains:q.search,mode:'insensitive'}},{sku:{contains:q.search,mode:'insensitive'}}]:undefined};
   const orderBy:Prisma.ProductOrderByWithRelationInput=q.sort==='newest'?{createdAt:'desc'}:{price:q.sort==='price_asc'?'asc':'desc'};
   const [data,total]=await db.$transaction([db.product.findMany({where,orderBy:[orderBy,{id:'asc'}],select:publicProduct,...paging(q)}),db.product.count({where})]);
   res.json({data,meta:meta(q,total)});
@@ -65,7 +73,8 @@ shop.delete('/addresses/:id',async(req,res)=>{
 shop.get('/cart',async(req,res)=>{
   const cart=await db.cart.findUnique({where:{userId:actor(req)},include:{items:{orderBy:{createdAt:'asc'},include:{product:{select:publicProduct}}}}});
   const items=cart?.items??[];
-  res.json({data:{items,shipping:items.length?(await businessSettings()).shippingFee:0,subtotal:items.reduce((a,i)=>a+i.quantity*i.product.price,0)}});
+  const shipping=items.length?await orderShipping(db,items.map(i=>i.product.seller?.id??null),(await businessSettings()).shippingFee):0;
+  res.json({data:{items,shipping,subtotal:items.reduce((a,i)=>a+i.quantity*i.product.price,0)}});
 });
 shop.post('/cart/items',async(req,res)=>{
   const body=z.object({productId:id,quantity}).strict().parse(req.body);

@@ -31,12 +31,11 @@ cd backend
 npm ci
 npx prisma generate
 npx prisma migrate deploy
-npm run build
 ```
 
 For a clean store on Windows, run `powershell -NoProfile -File .\scripts\setup-store.ps1` from `backend`. It saves a session secret if needed, disables the demo flags, and prompts for your administrator email and password without saving the password to `.env`. On other platforms, generate `SESSION_SECRET` with `python -c "import secrets; print(secrets.token_hex(32))"`, set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the seed command, and run `npm run seed` with `SEED_DEMO=false`.
 
-Start the Python API from `backend` in a virtual environment:
+Start the Python API from `backend` in a virtual environment. Local startup uses the current TypeScript API source; restart the Python process after backend changes.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -71,6 +70,16 @@ In **Seller Center → Business verification**, sellers can submit their registr
 
 In **Seller Center → My products**, each listing has controls to edit its details, upload or replace its photo, change its price in pesos, adjust stock, and publish or hide it. Hiding a product keeps its order history.
 
+**Discover** is a vertical shopping feed for guests and customers. Sellers can add a direct, publicly accessible HTTPS MP4 or WebM link when editing a listing. Videos play muted as customers scroll into view; listings without a playable clip use their product photo. Tap the seller's public display name under **Sold by** to browse their other listings. Signed-in customers can add products to the cart or go straight to the existing checkout, which includes any other items already in the cart.
+
+Sellers can create or edit fixed-peso and percentage discounts in **Seller Center → My vouchers**, with an expiration and optional redemption limit. Customers find active offers in **Vouchers** or from a seller’s storefront. Checkout accepts one code per order. Seller vouchers discount only eligible merchandise from that seller, including in mixed-seller carts.
+
+In **Seller Center → Shipping settings**, enter a flat fee in pesos, enter zero for free shipping, or leave the fee blank to use the platform rate. Checkout charges each configured seller's fee once and adds one platform fee if the order also contains merchandise without a custom rate. COD delivery coverage still applies.
+
+The **Admin Dashboard → Signed-in users** panel shows the count and a preview of accounts with valid sessions. Open the user directory to search or filter the full list by sign-in status. A valid session does not imply the user is currently browsing.
+
+In the user directory, Super Admins can choose **Edit account** to change another user's display name or account status. Deactivation signs the user out on every device; edits are recorded in the audit log.
+
 **Operations → Sales** records a reviewed COD order for an existing customer. Fulfill it and confirm collection in **Orders**. **Transactions** shows payment and refund activity; **Customers** shows account status, order history, and net spending. **Settings** stores shipping and tax for future quotes. **Profit & Loss** shows derived financial totals, exports a CSV that Excel can open, and supports browser printing or saving as PDF. Operating profit is an estimate; it excludes expenses that have not been recorded.
 
 Stock is reserved on checkout, and cancelled orders release it once. Only eligible unpaid orders can be cancelled. Coupon redemptions are consumed on successful checkout, including if an order is later cancelled. COD is captured only after delivery and staff confirmation. Approved resalable physical returns restore stock and reverse cost; a refund alone does neither. Products and categories are archived, preserving historical order snapshots. See the [endpoint index](docs/api.md) for the full API.
@@ -91,9 +100,10 @@ Worked example: two ₱500 units at ₱300 cost each, ₱100 discount and ₱50 
 
 Run `npm run lint`, `npm test`, and `npm run build` in each package. The lint scripts are strict TypeScript checks. For backend integration tests create a **disposable** database with a name ending `_test`, migrate it (`DATABASE_URL=<test URL> npx prisma migrate deploy` in a dedicated shell), then set `TEST_DATABASE_URL` to it while keeping `DATABASE_URL` pointed at your normal database. The integration suite truncates tables in the test database and skips if `TEST_DATABASE_URL` is absent.
 
-For end-to-end tests, start the API and storefront against a disposable database seeded with `SEED_DEMO=true`. In `frontend/`, run `npx playwright install chromium`, set `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` to the seeded admin credentials, and run `npm run test:e2e`. `E2E_CHANNEL=msedge` also works when Edge is installed. To have Playwright launch both local servers, build the backend first, set `E2E_START_SERVICES=true`, and provide the same backend and frontend environment values as for a manual launch.
+For end-to-end tests, start the API and storefront against a disposable database seeded with `SEED_DEMO=true`. In `frontend/`, run `npx playwright install chromium`, set `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` to the seeded admin credentials, and run `npm run test:e2e`. `E2E_CHANNEL=msedge` also works when Edge is installed. To have Playwright launch both local servers, set `E2E_START_SERVICES=true` and provide the same backend and frontend environment values as for a manual launch.
 
 - Health `503`: check that PostgreSQL is running and that the host, port, database name, and credentials in `DATABASE_URL` are correct.
+- Vouchers `404`: restart the local Python API, or redeploy the hosted backend from the same revision as the frontend. Verify `/api/v1/vouchers?page=1&limit=12` returns `200` on the storefront origin. An empty list means there are no eligible active offers.
 - `403` on sign-in or writes: check the full `FRONTEND_ORIGIN`; reload to fetch a current CSRF token. In production check the same-origin rewrite and HTTPS cookie flags.
 - Empty catalog after migration: confirm `SEED_DEMO=true` before seeding, or create products and adjust stock through Operations.
 - Old PWA UI: unregister the previous service worker in browser developer tools and clear its cached assets.

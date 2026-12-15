@@ -55,6 +55,7 @@ model User {
   resetTokenHash String? @unique
   resetExpiresAt DateTime?
   role Role @default(CUSTOMER)
+  sellerShippingFee Int?
   active Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -63,6 +64,7 @@ model User {
   mfa AdminMfa?
   products Product[]
   sellerPayouts SellerPayout[]
+  vouchers Coupon[]
   cart Cart?
   orders Order[]
   sessions Session[]
@@ -121,6 +123,7 @@ model Product {
   stock Int @default(0)
   active Boolean @default(true)
   imageUrl String?
+  videoUrl String?
   sellerId String? @db.Uuid
   seller User? @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   photo ProductPhoto?
@@ -457,9 +460,12 @@ model Coupon {
   usageLimit Int?
   used Int @default(0)
   active Boolean @default(true)
+  sellerId String? @db.Uuid
+  seller User? @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   orders Order[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([sellerId, active])
 }
 model Expense {
   voidedAt DateTime?

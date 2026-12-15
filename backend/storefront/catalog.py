@@ -25,12 +25,13 @@ router = APIRouter(dependencies=[Depends(rate_limit)])
 PRODUCTS = '''
 FROM "Product" p JOIN "Category" c ON c.id = p."categoryId"
 LEFT JOIN "ProductPhoto" f ON f."productId" = p.id
+LEFT JOIN "User" s ON s.id = p."sellerId"
 WHERE p.active AND c.active
 '''
 FIELDS = '''
-p.id, p.sku, p.name, p.description, p.price, p.stock, p."imageUrl", p.active,
+p.id, p.sku, p.name, p.description, p.price, p.stock, p."imageUrl", p."videoUrl", p.active,
 p."categoryId", c.name AS category_name, c.active AS category_active,
-f.id AS photo_id, f."updatedAt" AS photo_updated
+f.id AS photo_id, f."updatedAt" AS photo_updated, s.id AS seller_id, s.name AS seller_name
 '''
 ORDERS = {"newest": 'p."createdAt" DESC', "price_asc": "p.price ASC", "price_desc": "p.price DESC"}
 
@@ -45,12 +46,13 @@ def timestamp(value: datetime) -> str:
 
 def product(row):
     result = {name: row[name] for name in (
-        "sku", "name", "description", "price", "stock", "imageUrl", "active",
+        "sku", "name", "description", "price", "stock", "imageUrl", "videoUrl", "active",
     )}
     result.update(
         id=str(row.id), categoryId=str(row.categoryId),
         category={"id": str(row.categoryId), "name": row.category_name, "active": row.category_active},
         photo={"id": str(row.photo_id), "updatedAt": timestamp(row.photo_updated)} if row.photo_id else None,
+        seller={"id": str(row.seller_id), "name": row.seller_name} if row.seller_id else None,
     )
     return result
 
@@ -73,6 +75,7 @@ def products(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     search: Annotated[str | None, Query()] = None,
     categoryId: Annotated[UUID | None, Query()] = None,
+    sellerId: Annotated[UUID | None, Query()] = None,
     sort: Literal["newest", "price_asc", "price_desc"] = "newest",
 ):
     conditions = PRODUCTS
@@ -80,6 +83,9 @@ def products(
     if categoryId:
         conditions += ' AND p."categoryId" = :category'
         params["category"] = categoryId
+    if sellerId:
+        conditions += ' AND p."sellerId" = :seller'
+        params["seller"] = sellerId
     if search is not None:
         search = search.strip()
         if not 1 <= len(search) <= 200:

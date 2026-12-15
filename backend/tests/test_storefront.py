@@ -40,6 +40,25 @@ class StorefrontTests(unittest.TestCase):
         self.assertEqual(health.status_code, 503)
         self.assertEqual(health.json()["error"]["code"], "SCHEMA_NOT_READY")
 
+    def test_public_seller_storefront(self):
+        listing = self.client.get("/api/v1/products", params={"search": "Seller Canvas Bag"})
+        self.assertEqual(listing.status_code, 200, listing.text)
+        product, = listing.json()["data"]
+        self.assertEqual(set(product["seller"]), {"id", "name"})
+        self.assertIn("videoUrl", product)
+        storefront = self.client.get("/api/v1/products", params={"sellerId": product["seller"]["id"]})
+        self.assertEqual(storefront.status_code, 200, storefront.text)
+        self.assertIn(product, storefront.json()["data"])
+        self.assertTrue(all(row["seller"] == product["seller"] for row in storefront.json()["data"]))
+
+    def test_proxied_voucher_routes(self):
+        listing = self.client.get("/api/v1/vouchers", params={"page": 1, "limit": 12})
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertIsInstance(listing.json()["data"], list)
+        self.assertEqual(listing.json()["meta"]["limit"], 12)
+        seller = self.client.get("/api/v1/seller/vouchers")
+        self.assertEqual(seller.status_code, 401, seller.text)
+
     def test_proxied_checkout_still_requires_origin_and_authentication(self):
         checkout = self.client.post("/api/v1/checkout", json={})
         self.assertEqual(checkout.status_code, 403, checkout.text)

@@ -1,8 +1,8 @@
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {ApiError,get,setSession,type AuthProviders,type Session} from '../api/erd';
+import {get,setSession,type AuthProviders,type Session} from '../api/erd';
 export const useAuthProviders=(enabled=true)=>useQuery({queryKey:['auth-providers'],queryFn:()=>get<AuthProviders>('/auth/providers'),enabled});
 export const useSession=()=>useQuery({queryKey:['session'],retry:false,queryFn:async({signal})=>{
-  try{const s=await get<Session>('/auth/me');if(!signal.aborted) setSession(s);return s;}catch(e){if(e instanceof ApiError&&e.status===401){if(!signal.aborted) setSession(null);return null;}throw e;}
+  const session=await get<Session|null>('/auth/session');if(!signal.aborted) setSession(session);return session;
 }});
 export function useSessionUpdate(){const client=useQueryClient();return (session:Session|null)=>{
   void client.cancelQueries({queryKey:['session'],exact:true});

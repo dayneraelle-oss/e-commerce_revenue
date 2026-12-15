@@ -14,10 +14,10 @@ export function Table<T>({items,columns,rowKey}:{items:T[];columns:Column<NoInfe
   return <div className="table-scroll card table-card"><table><thead><tr>{columns.map(c=><th key={c.title} scope="col">{c.title}</th>)}</tr></thead><tbody>{items.map((row,i)=><tr key={rowKey(row,i)}>{columns.map(c=><td key={c.title}>{c.render(row)}</td>)}</tr>)}</tbody></table></div>;
 }
 type Option={value:string;label:string};
-function useGrid<T>(path:string){
+function useGrid<T>(path:string,refetchInterval?:number){
   const {search:locationSearch}=useLocation();const [page,setPage]=useState(1),[search,setSearch]=useState(()=>new URLSearchParams(locationSearch).get('search')??''),[filter,setFilter]=useState<Record<string,string>>({});
   useEffect(()=>{setSearch(new URLSearchParams(locationSearch).get('search')??'');setPage(1);},[locationSearch]);
-  const url=path+queryString({page,search:search.trim(),...filter});const query=useQuery({queryKey:['grid',url],queryFn:()=>api<T[]>(url)});
+  const url=path+queryString({page,search:search.trim(),...filter});const query=useQuery({queryKey:['grid',url],queryFn:()=>api<T[]>(url),refetchInterval});
   return {query,page,setPage,search,setSearch:(v:string)=>{setSearch(v);setPage(1);},filter,setFilter:(key:string,value:string)=>{setFilter(old=>({...old,[key]:value}));setPage(1);}};
 }
 function Grid<T extends {id:string}>({grid,columns,filters=[]}:{grid:ReturnType<typeof useGrid<T>>;columns:Column<T>[];filters?:{key:string;label:string;options:Option[]}[]}){
@@ -108,7 +108,7 @@ export function Resource({kind,embedded=false}:{kind:'products'|'categories'|'ex
   const options=cats.data?.map(c=>({value:c.id,label:c.name}))??[];
   if(typeof edit==='object'&&edit?.categoryId&&!options.some(o=>o.value===edit.categoryId)) options.push({value:String(edit.categoryId),label:'Current archived category'});
   const configs:Record<typeof kind,{title:string;singular:string;form:Field[];columns:Column<Row>[];filters?:Parameters<typeof Grid<Row>>[0]['filters']}>={
-    products:{title:'Products',singular:'product',form:[{name:'name',label:'Name'},{name:'sku',label:'SKU'},{name:'description',label:'Description',kind:'textarea',optional:true},{name:'categoryId',label:'Category',kind:'select',options},moneyField('price','Price (centavos)'),moneyField('cost','Unit cost (centavos)'),{name:'imageUrl',label:'HTTPS image URL',kind:'url',optional:true},active],columns:[col('name','Product'),col('sku','SKU'),moneyCol('price','Price'),moneyCol('cost','Cost'),col('stock','Stock'),visibility],filters:[activeFilter,{key:'categoryId',label:'Category',options},{key:'lowStock',label:'Stock',options:[{value:'true',label:'At or below 5'}]}]},
+    products:{title:'Products',singular:'product',form:[{name:'name',label:'Name'},{name:'sku',label:'SKU'},{name:'description',label:'Description',kind:'textarea',optional:true},{name:'categoryId',label:'Category',kind:'select',options},moneyField('price','Price (centavos)'),moneyField('cost','Unit cost (centavos)'),{name:'imageUrl',label:'HTTPS image URL',kind:'url',optional:true},{name:'videoUrl',label:'Direct HTTPS video URL (MP4 or WebM, optional)',kind:'url',optional:true},active],columns:[col('name','Product'),col('sku','SKU'),moneyCol('price','Price'),moneyCol('cost','Cost'),col('stock','Stock'),visibility],filters:[activeFilter,{key:'categoryId',label:'Category',options},{key:'lowStock',label:'Stock',options:[{value:'true',label:'At or below 5'}]}]},
     categories:{title:'Categories',singular:'category',form:[{name:'name',label:'Name'},active],columns:[col('name','Category'),visibility],filters:[activeFilter]},
     expenses:{title:'Expenses',singular:'expense',form:[{name:'category',label:'Category'},moneyField('amount','Amount (centavos)',1),{name:'incurredAt',label:'Incurred at (Manila time)',kind:'date'},{name:'description',label:'Description',kind:'textarea'}],columns:[col('category','Category'),col('description','Description'),moneyCol('amount','Amount'),{title:'Incurred',render:r=>localDate(String(r.incurredAt))}]},
     coupons:{title:'Coupons',singular:'coupon',form:[{name:'code',label:'Code'},{name:'type',label:'Type',kind:'select',options:[{value:'FIXED',label:'Fixed centavos'},{value:'PERCENT',label:'Percentage'}]},moneyField('value','Value (centavos or whole percent)',1),{name:'expiry',label:'Expires at (Manila time)',kind:'date'},{...moneyField('usageLimit','Usage limit (optional)',1),optional:true},active],columns:[col('code','Code'),col('type','Type'),{title:'Value',render:r=>r.type==='FIXED'?peso(Number(r.value)):`${r.value}%`},col('used','Used'),col('usageLimit','Usage limit'),{title:'Expiry',render:r=>localDate(String(r.expiry))},visibility],filters:[activeFilter]}
@@ -155,12 +155,32 @@ export function Inventory(){
   const options=products.data?.map(p=>({value:p.id,label:`${p.sku} — ${p.name} (${p.stock})`}))??[];
   return <><div className="heading"><h1>Inventory ledger</h1><button className="primary" onClick={()=>{adjust.reset();setOpen(true);}}>Adjust stock</button></div><Grid grid={grid} filters={[{key:'productId',label:'Product',options}]} columns={[{title:'Product',render:r=>(r.product as Product)?.sku??String(r.productId)},col('quantityDelta','Change'),col('reason','Reason'),{title:'Date',render:r=>localDate(String(r.createdAt))}]}/>{open&&<Dialog title="Adjust stock" close={()=>setOpen(false)}><form onSubmit={e=>{e.preventDefault();const f=fields(e);adjust.mutate({productId:f.productId,quantityDelta:Number(f.quantityDelta),reason:f.reason},{onSuccess:()=>setOpen(false)});}}><label>Filter products<input value={lookup} onChange={e=>setLookup(e.target.value)} placeholder="Find by SKU or name"/></label><ErrorMessage error={products.error}/><label>Product<select name="productId" required defaultValue=""><option value="" disabled>Choose…</option>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label><label>Adjustment (positive or negative)<input type="number" name="quantityDelta" min="-100000" max="100000" required/></label><label>Reason<input name="reason" maxLength={200} required/></label><ErrorMessage error={adjust.error}/><button className="primary" disabled={adjust.isPending}>Apply adjustment</button></form></Dialog>}</>;
 }
+function EditUserAccount({user,close}:{user:User;close:()=>void}){
+  const save=useAction((body:{name:string;active:boolean})=>send(`/admin/users/${user.id}`,'PATCH',body));
+  return <Dialog title={`Edit account for ${user.name}`} close={save.isPending?()=>{}:close}>
+    <p>{user.email}</p><p>Deactivating an account signs the user out on all devices and blocks future sign-ins until reactivated.</p>
+    <form onSubmit={e=>{e.preventDefault();const f=fields(e);save.mutate({name:f.name,active:f.active==='true'},{onSuccess:close});}}>
+      <label>Display name<input name="name" required maxLength={200} defaultValue={user.name}/></label>
+      <label>Account status<select name="active" defaultValue={String(user.active)}><option value="true">Active</option><option value="false">Inactive</option></select></label>
+      <ErrorMessage error={save.error}/><button className="primary" disabled={save.isPending}>Save account</button>
+    </form>
+  </Dialog>;
+}
 export function Users(){
-  const grid=useGrid<User>('/admin/users'),me=useSession(),[editing,setEditing]=useState<User|null>(null);
+  const grid=useGrid<User&{signedIn:boolean}>('/admin/users',30_000),me=useSession();
+  const [editing,setEditing]=useState<User|null>(null),[account,setAccount]=useState<User|null>(null);
   const action=useAction((role:string)=>send(`/admin/users/${editing?.id}/role`,'PATCH',{role}));
   const roles=optionList(['CUSTOMER','SELLER','STAFF','ADMIN','SUPER_ADMIN']);
   const superAdmin=me.data?.user.role==='SUPER_ADMIN',assignable=roles.filter(r=>superAdmin||!['ADMIN','SUPER_ADMIN'].includes(r.value));
-  return <><h1>Users</h1><Grid grid={grid} filters={[{key:'role',label:'Role',options:roles}]} columns={[{title:'Name',render:r=>r.name},{title:'Email',render:r=>r.email},{title:'Role',render:r=>r.role},{title:'Actions',render:r=>r.id!==me.data?.user.id&&(superAdmin||!isAdminRole(r.role))&&<button onClick={()=>{action.reset();setEditing(r);}}>Change role</button>}]}/>{editing&&<Dialog title={`Change role for ${editing.name}`} close={()=>setEditing(null)}><p>This revokes the user's sessions.</p><form onSubmit={e=>{e.preventDefault();action.mutate(fields(e).role,{onSuccess:()=>setEditing(null)});}}><label>Role<select name="role" defaultValue={editing.role}>{assignable.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}</select></label><ErrorMessage error={action.error}/><button className="primary" disabled={action.isPending}>Confirm role change</button></form></Dialog>}</>;
+  return <><div className="heading"><h1>Users</h1><button type="button" disabled={grid.query.isFetching} onClick={()=>void grid.query.refetch()}>Refresh sign-in status</button></div><p>Signed in means the user has a valid session. They may not be actively using ShopEase.</p>
+    <Grid grid={grid} filters={[{key:'role',label:'Role',options:roles},{key:'signedIn',label:'Sign-in status',options:[{value:'true',label:'Signed in'},{value:'false',label:'Signed out'}]}]} columns={[
+      {title:'Name',render:r=>r.name},{title:'Email',render:r=>r.email},{title:'Role',render:r=>r.role},
+      {title:'Account status',render:r=>r.active?'Active':'Inactive'},{title:'Sign-in status',render:r=>r.signedIn?'Signed in':'Signed out'},
+      {title:'Actions',render:r=>r.id!==me.data?.user.id&&(superAdmin||!isAdminRole(r.role))&&<div className="actions">{superAdmin&&<button onClick={()=>setAccount(r)}>Edit account</button>}<button onClick={()=>{action.reset();setEditing(r);}}>Change role</button></div>}
+    ]}/>
+    {account&&<EditUserAccount user={account} close={()=>setAccount(null)}/>}
+    {editing&&<Dialog title={`Change role for ${editing.name}`} close={()=>setEditing(null)}><p>This revokes the user's sessions.</p><form onSubmit={e=>{e.preventDefault();action.mutate(fields(e).role,{onSuccess:()=>setEditing(null)});}}><label>Role<select name="role" defaultValue={editing.role}>{assignable.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}</select></label><ErrorMessage error={action.error}/><button className="primary" disabled={action.isPending}>Confirm role change</button></form></Dialog>}
+  </>;
 }
 export function Audit(){const grid=useGrid<Row>('/admin/audit-logs');return <><h1>Audit log</h1><Grid grid={grid} columns={[{title:'Timestamp',render:r=>new Date(String(r.timestamp)).toLocaleString('en-PH',{timeZone:'Asia/Manila'})},col('action','Action'),col('entityType','Entity'),col('entityId','Record ID'),col('actorId','Actor ID')]}/></>;}
 

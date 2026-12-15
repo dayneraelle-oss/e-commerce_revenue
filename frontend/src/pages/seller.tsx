@@ -1,10 +1,10 @@
 import {useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
-import {api,get,localDate,peso,queryString} from '../api/erd';
+import {api,get,localDate,peso,queryString,send} from '../api/erd';
 import {Empty,ErrorMessage,Loading,Pagination} from '../components/erd-ui';
 import {Resource,Table} from './admin';
-import {useSession} from '../hooks/erd';
+import {useAction,useSession} from '../hooks/erd';
 import {amount,count,DateRange,day,Metric,monthStart,Panel,StatusMark} from '../components/dashboard-parts';
 import {Icon,type ShopIcon} from '../components/commerce-icons';
 
@@ -16,6 +16,22 @@ export function SellerHome(){
   const shortcuts:{to:string;label:string;icon:ShopIcon}[]=[{to:'/seller/products?edit=new',label:'Add New Product',icon:'box'},{to:'/seller/orders',label:'View Orders',icon:'orders'},{to:'/seller/sales',label:'View Sales Report',icon:'chart'},{to:'/seller/settlement',label:'Review Settlement',icon:'coins'}];
   return <div className="se-seller-grid"><div className="se-column"><div className="se-page-head"><div><h1 aria-label={`Seller dashboard: Welcome, ${user?.name??'Seller'}`}>Welcome, {user?.name??'Seller'}!</h1><p>Manage your products and store performance.</p></div><DateRange {...{from,to,setFrom,setTo}}/></div><ErrorMessage error={metrics.error} retry={()=>void metrics.refetch()}/><div className="se-kpis"><Metric label="Total Orders" icon="cart" value={count(m?.orders)} current={m?.orders} previous={p?.orders}/><Metric label="Net Merchandise" icon="coins" value={amount(m?.revenue)} current={m?.revenue} previous={p?.revenue}/><Metric label="Total Products" icon="box" value={count(m?.products)} current={m?.products} previous={p?.products}/><Metric label="Total Customers" icon="users" value={count(m?.customers)} current={m?.customers} previous={p?.customers}/></div><Resource kind="products" embedded/></div>
     <div className="se-column"><section className="se-panel se-profile-card"><div className="se-profile-cover"><Icon name="shop" size={44}/></div><h2>{user?.name??'Your store'}</h2><p className="muted">ShopEase Seller Center</p><span className="se-status delivered">Active</span><p/><Link to="/profile" className="button">Edit account profile</Link></section><Panel title="Quick Actions" className="se-quick">{shortcuts.map(s=><Link key={s.to} to={s.to}><Icon name={s.icon} size={17}/>{s.label}<Icon name="chevron" size={14}/></Link>)}</Panel></div></div>;
+}
+export function SellerShipping(){
+  const path='/seller/shipping-settings';
+  const settings=useQuery({queryKey:['seller-shipping'],queryFn:()=>get<{shippingFee:number|null}>(path)});
+  const save=useAction((shippingFee:number|null)=>send(path,'PUT',{shippingFee}));
+  return <section className="card narrow"><h1>Shipping settings</h1>
+    <p>Your fee is charged once per order that includes your products. When an order includes other sellers, their shipping fees may also apply.</p>
+    <ErrorMessage error={settings.error} retry={()=>void settings.refetch()}/>{settings.isPending&&<Loading/>}
+    {settings.data&&<form key={settings.data.shippingFee??'default'} onSubmit={e=>{
+      e.preventDefault();const fee=String(new FormData(e.currentTarget).get('shipping')??'');
+      save.mutate(fee===''?null:Math.round(Number(fee)*100));
+    }}><label>Flat shipping fee (₱)<input name="shipping" type="number" min="0" max="100000" step="0.01" defaultValue={settings.data.shippingFee===null?'':(settings.data.shippingFee/100).toFixed(2)} onChange={()=>{if(!save.isPending)save.reset();}} disabled={save.isPending}/></label>
+    <small>Leave blank to use the platform rate. Enter 0 to offer free shipping on your products.</small>
+    <ErrorMessage error={save.error}/>{save.isSuccess&&<p role="status">Shipping settings saved.</p>}
+    <button type="submit" className="primary" disabled={save.isPending}>Save shipping fee</button></form>}
+  </section>;
 }
 type Sale={id:string;name:string;sku:string;quantity:number;createdAt:string;netMerchandise:number;returnedUnits:number};
 export function SellerOrders(){

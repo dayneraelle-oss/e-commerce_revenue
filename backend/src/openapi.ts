@@ -7,7 +7,7 @@ const status=enumOf('PENDING','CONFIRMED','PROCESSING','SHIPPED','DELIVERED','CA
 const returnStatus=enumOf('REQUESTED','APPROVED','REJECTED','COMPLETED');
 const paymentStatus=enumOf('UNPAID','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED');
 const base={id:uuid,createdAt:dateTime,updatedAt:dateTime};
-const productInput={name:string,sku:string,description:string,price:integer,cost:integer,categoryId:uuid,imageUrl:{type:'string',format:'uri',nullable:true},active:boolean};
+const productInput={name:string,sku:string,description:string,price:integer,cost:integer,categoryId:uuid,imageUrl:{type:'string',format:'uri',nullable:true},videoUrl:{type:'string',format:'uri',nullable:true},active:boolean};
 const categoryInput={name:string,active:boolean};
 const couponInput={code:string,type:enumOf('FIXED','PERCENT'),value:integer,expiry:dateTime,usageLimit:{...integer,nullable:true},active:boolean};
 const expenseInput={category:string,amount:integer,description:string,incurredAt:dateTime};
@@ -21,7 +21,7 @@ const schemas={
   Session:object({user:ref('User'),csrfToken:string,demoPaymentsEnabled:boolean,cardPaymentsEnabled:boolean}),
   SavedAddress:object({...base,details:address}),
   ReturnRequest:object({...base,orderItemId:uuid,quantity:integer,reason:string,status:returnStatus,decisionNote:{...string,nullable:true}}),
-  Address:address, Category:object({...base,...categoryInput}), Product:object({id:uuid,...publicProduct,stock:integer,category:ref('Category')}), AdminProduct:object({...base,...productInput,stock:integer,category:ref('Category')},['id','sku','name','price','cost','categoryId','stock']),
+  Address:address, Category:object({...base,...categoryInput}), Product:object({id:uuid,...publicProduct,stock:integer,category:ref('Category'),seller:{...object({id:uuid,name:string}),nullable:true}}), AdminProduct:object({...base,...productInput,stock:integer,category:ref('Category')},['id','sku','name','price','cost','categoryId','stock']),
   Item:object({...base,productId:uuid,cartId:uuid,quantity:integer,product:ref('Product')},['id','productId','cartId','quantity']),
   Cart:object({subtotal:integer,shipping:integer,items:array(ref('Item'))}),
   OrderItem:object({...base,productId:uuid,orderId:uuid,name:string,sku:string,categoryName:string,quantity:integer,unitPrice:integer,discount:integer,unitCost:integer},['id','productId','quantity','unitPrice','discount']),
@@ -58,8 +58,15 @@ add('get','/auth/me','Read active session',ref('Session'),{access:'Signed in'});
 add('post','/auth/logout','End session',nil,{access:'Signed in'});
 add('patch','/auth/password','Change password and revoke sessions',nil,{access:'Signed in',body:object({currentPassword:string,password:string})});
 add('get','/categories','List active categories',array(ref('Category')));
-add('get','/products','Browse product catalog',array(ref('Product')),{params:[...list,query('categoryId',uuid),query('sort',enumOf('newest','price_asc','price_desc'))]});
+add('get','/products','Browse product catalog',array(ref('Product')),{params:[...list,query('categoryId',uuid),query('sellerId',uuid),query('sort',enumOf('newest','price_asc','price_desc'))]});
 add('get','/products/{id}','Read product',ref('Product'));
+add('get','/vouchers','Browse active seller vouchers',array(object({id:uuid,code:string,type:couponInput.type,value:integer,expiry:dateTime,seller:object({id:uuid,name:string})})),{params:[query('page',integer),query('limit',integer),query('sellerId',uuid)]});
+add('get','/seller/vouchers','List my vouchers',array(ref('Coupon')),{access:'Seller',params:list});
+add('post','/seller/vouchers','Create a voucher for my listings',ref('Coupon'),{access:'Seller',body:object(couponInput,['code','type','value','expiry']),created:true});
+add('patch','/seller/vouchers/{id}','Edit or deactivate my voucher',ref('Coupon'),{access:'Seller',body:object(couponInput,[])});
+const sellerShipping=object({shippingFee:{...integer,nullable:true,minimum:0,maximum:10000000,description:'Flat fee in centavos. Null uses the platform rate.'}});
+add('get','/seller/shipping-settings','Read my shipping settings',sellerShipping,{access:'Seller'});
+add('put','/seller/shipping-settings','Set my flat shipping fee',sellerShipping,{access:'Seller',body:sellerShipping});
 const customer={access:'Customer'}, staff={access:'Staff or admin'}, admin={access:'Admin'};
 const manualSale={customerId:uuid,address,lines:array(object({productId:uuid,quantity:integer}))};
 const settingsBody=object({name:string,shippingFee:integer,taxBps:integer});
@@ -107,7 +114,8 @@ add('patch','/admin/orders/{id}/status','Advance fulfillment or cancel',ref('Ord
 add('post','/admin/orders/{id}/confirm-payment','Confirm collected COD after delivery',ref('Payment'),staff);
 add('get','/admin/inventory/movements','List stock ledger entries',array(ref('Movement')),{...staff,params:[...list,query('productId',uuid)]});
 add('post','/admin/inventory/adjustments','Adjust stock with a reason',ref('Movement'),{...staff,created:true,body:object({productId:uuid,quantityDelta:integer,reason:string})});
-add('get','/admin/users','List users',array(ref('User')),{...admin,params:[...list,query('role',role)]});
+add('get','/admin/users','List users and sign-in status',array({allOf:[ref('User'),object({signedIn:boolean})]}),{...admin,params:[...list,query('role',role),query('signedIn',boolean)]});
+add('patch','/admin/users/{id}','Edit another account name and status',ref('User'),{access:'Super Admin',body:object({name:string,active:boolean})});
 add('patch','/admin/users/{id}/role','Change another user role',ref('User'),{...admin,body:object({role})});
 add('get','/admin/returns','List return requests for review',array(ref('ReturnRequest')),{...admin,params:[...list,query('status',returnStatus)]});
 add('patch','/admin/returns/{id}','Approve or reject a return request',ref('ReturnRequest'),{...admin,body:object({status:enumOf('APPROVED','REJECTED'),decisionNote:string})});
